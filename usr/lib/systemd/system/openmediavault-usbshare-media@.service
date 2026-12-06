@@ -1,0 +1,9 @@
+[Unit]
+Description=USB share: medium changed in /dev/%I
+After=dev-%i.device
+
+[Service]
+Type=oneshot
+Environment=OMV_USBSHARE_UNIT=1
+ExecStart=/usr/sbin/omv-usbshare media %I
+TimeoutSec=120

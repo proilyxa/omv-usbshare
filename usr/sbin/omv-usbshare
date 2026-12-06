@@ -19,9 +19,10 @@
 # A kept folder ("for containers") stays as an empty directory that nobody can
 # write to (mode 000, immutable) while its device is away, so a container can
 # bind exactly this device: -v /srv/usbshare/usb1:/data:rslave. When the
-# device goes away, containers binding the folder are restarted (they would
-# hold the gone file system); when it comes back, it appears in them by mount
-# propagation, containers without rslave/rshared are restarted.
+# device goes away, containers (Docker, rootful Podman) binding the folder are
+# restarted (they would hold the gone file system); when it comes back, it
+# appears in them by mount propagation, containers without rslave/rshared are
+# restarted.
 #
 # Commands (the unit, udev and the web UI call them; all need root):
 #   mount <kname>             unit start: mount a USB file system
@@ -40,6 +41,8 @@
 #   release                   unmount everything
 #   containers <dir> gone|back  restart the containers binding a folder
 #   nfssync                   rewrite the NFS exports of the devices
+#   media-event <disk>        udev: a card was put in or taken out of a reader
+#   media <disk>              unit: unmount the old card, mount the new one
 #
 set -u -o pipefail
 export LC_ALL=C.UTF-8
@@ -278,7 +281,8 @@ registry_set() {
 
 registry_field() {
 	registry_init
-	jq -r --arg k "$1" --arg f "$2" '.[] | select(.key == $k) | .[$f] // empty' "$REGISTRY"
+	# Not ".[$f] // empty": jq takes false for empty too.
+	jq -r --arg k "$1" --arg f "$2" '.[] | select(.key == $k) | .[$f] | select(. != null)' "$REGISTRY"
 }
 
 # --- state of mounted file systems -------------------------------------------
@@ -397,12 +401,19 @@ nfs_sync() {
 			opts=$(jq -r '[.options, .extraoptions] | map(select(. != null and . != "")) | join(",")' <<<"$line" |
 				tr ',' '\n' | grep -v -E '^(fsid=.*|crossmnt|nohide)$' | paste -sd, -)
 			[ -n "$export" ] && [ -n "$client" ] || continue
+			# The bind of openmediavault is a peer of "/": a device folder
+			# bound below it would come back into the network view on top of
+			# the bind there. Private, the copies below /export are only
+			# those made here.
+			mountpoint -q "$export" && mount --make-private "$export"
 			for file in "$STATE"/*; do
 				[ -f "$file" ] || continue
 				name=$(sed -n 1p "$file")
 				key=$(sed -n 3p "$file")
 				[ "$name" = "$skip" ] && continue
 				mountpoint -q "$SMBVIEW/$name" || continue
+				# The kernel cannot export exFAT over NFS.
+				[ "$(prop "/dev/${file##*/}" ID_FS_TYPE)" = exfat ] && continue
 				# A device mounted before openmediavault bound the shared folder
 				# below /export is not in that bind yet.
 				if [ -d "$export/$name" ] && ! mountpoint -q "$export/$name"; then
@@ -450,45 +461,54 @@ slot_lock() {
 	local dir="$BASE/$1"
 	mountpoint -q "$dir" && return 0
 	folder_make "$BASE" "$1" || return 1
+	# Locked already (the folder the device was mounted on).
+	chattr -i "$dir" 2>/dev/null
 	chmod 0000 "$dir"
 	chattr +i "$dir" 2>/dev/null || log "$dir: the file system does not support the immutable flag"
 }
 
 # --- containers ----------------------------------------------------------------
 
-# In the background, so plugging and unplugging never wait for Docker. The
-# unit name lets the package removal wait for it.
+# In the background, so plugging and unplugging never wait for Docker or
+# Podman. The unit name lets the package removal wait for it.
 containers_refresh() {
-	command -v docker >/dev/null || return 0
-	systemd-run --no-block --quiet --collect --unit="omv-usbshare-refresh-$$-$RANDOM" \
+	command -v docker >/dev/null || command -v podman >/dev/null || return 0
+	systemd-run --no-block --quiet --collect --setenv=OMV_USBSHARE_UNIT=1 \
+		--unit="omv-usbshare-refresh-$$-$RANDOM" \
 		/usr/sbin/omv-usbshare containers "$1" "$2" >/dev/null 2>&1 || true
 }
 
-# Restart running Docker containers that bind the folder (or a path below it).
+# Restart running Docker and Podman (rootful) containers that bind the folder
+# (or a path below it).
 #   $1 folder, $2 "gone": all of them; "back": those without rslave/rshared.
 do_containers() {
-	local dir=$1 event=$2 ids id
-	command -v docker >/dev/null || return 0
-	ids=$(timeout 10 docker ps -q 2>/dev/null) || return 0
-	[ -n "$ids" ] || return 0
-	# shellcheck disable=SC2086
-	ids=$(timeout 10 docker inspect --format '{{.Id}}{{range .Mounts}}{{"\t"}}{{.Type}}|{{.Source}}|{{.Propagation}}{{end}}' $ids 2>/dev/null |
-		awk -F'\t' -v dir="$dir" -v event="$event" '{
-			for (i = 2; i <= NF; i++) {
-				split($i, m, "|")
-				if (m[1] != "bind") continue
-				if (m[2] != dir && index(m[2], dir "/") != 1) continue
-				if (event == "back" && m[3] ~ /^r?(slave|shared)$/) continue
-				print substr($1, 1, 12); break
-			}
-		}') || true
-	[ -n "$ids" ] || return 0
-	log "$dir: restarting containers $(echo "$ids" | tr '\n' ' ')"
-	# One job per container: they restart in parallel.
-	for id in $ids; do
-		case $id in *[!0-9a-f]*) continue ;; esac
-		systemd-run --no-block --quiet --collect --unit="omv-usbshare-restart-$id-$$" docker restart "$id" || true
+	local dir=$1 event=$2 engine ids id seen=" "
+	for engine in docker podman; do
+		command -v "$engine" >/dev/null || continue
+		ids=$(timeout 10 "$engine" ps -q 2>/dev/null) || continue
+		[ -n "$ids" ] || continue
+		# shellcheck disable=SC2086
+		ids=$(timeout 10 "$engine" inspect --format '{{.Id}}{{range .Mounts}}{{"\t"}}{{.Type}}|{{.Source}}|{{.Propagation}}{{end}}' $ids 2>/dev/null |
+			awk -F'\t' -v dir="$dir" -v event="$event" '{
+				for (i = 2; i <= NF; i++) {
+					split($i, m, "|")
+					if (m[1] != "bind") continue
+					if (m[2] != dir && index(m[2], dir "/") != 1) continue
+					if (event == "back" && m[3] ~ /^r?(slave|shared)$/) continue
+					print substr($1, 1, 12); break
+				}
+			}') || true
+		# One job per container: they restart in parallel. A container seen
+		# already: "docker" is Podman (podman-docker).
+		for id in $ids; do
+			case $id in *[!0-9a-f]*) continue ;; esac
+			case $seen in *" $id "*) continue ;; esac
+			seen="$seen$id "
+			log "$dir: restarting $engine container $id"
+			systemd-run --no-block --quiet --collect --unit="omv-usbshare-restart-$id-$$" "$engine" restart "$id" || true
+		done
 	done
+	return 0
 }
 
 # --- mounting ----------------------------------------------------------------
@@ -526,6 +546,14 @@ do_mount() {
 	fi
 	is_usb "$dev" || return 0
 	[ "$(prop "$dev" ID_FS_USAGE)" = filesystem ] || return 0
+	# A card replaced in a reader while the old one (without a partition
+	# table) is still mounted: the media unit unmounts it and reads the
+	# partition table again, then this partition comes back.
+	disk=$(lsblk -no PKNAME "$dev" 2>/dev/null | head -n1)
+	if [ -n "$disk" ] && [ -f "$STATE/$disk" ]; then
+		log "$kname: waits until the card before it in /dev/$disk is unmounted"
+		return 0
+	fi
 	# The EFI system partition of a GPT disk (macOS and Windows make one),
 	# unless system partitions are shown.
 	if [ "$SYSTEMPARTS" != 1 ] && is_system_partition "$dev"; then
@@ -988,11 +1016,113 @@ do_list() {
 		                        vendor: "", used: null, avail: null, readonly: false}))'
 }
 
+# --- card readers -------------------------------------------------------------
+# The kernel notices a card put in or taken out of a reader only when it
+# polls the reader: removable USB disks are polled every 2 seconds (as udisks
+# does on a desktop), unless something else set an interval. The udev rule
+# does it for disks plugged in later, postrm sets the default back.
+
+media_poll() {
+	local dev
+	for dev in /sys/block/sd*; do
+		[ "$(cat "$dev/removable" 2>/dev/null)" = 1 ] || continue
+		[ "$(cat "$dev/events_poll_msecs" 2>/dev/null)" = -1 ] || continue
+		is_usb "/dev/${dev##*/}" || continue
+		echo 2000 >"$dev/events_poll_msecs" 2>/dev/null
+	done
+	return 0
+}
+
+# The kernel reported a media change of a disk (udev runs "media-event"): a
+# flag, then the unit. The unit handles the flag until no new one came, so an
+# event during a run is not lost.
+do_media_event() {
+	mkdir -p "$STATE/media"
+	: >"$STATE/media/$1"
+	systemctl --no-block start "$UNIT-media@$1.service"
+}
+
+do_media() {
+	while :; do
+		rm -f "$STATE/media/$1"
+		media_check "$1"
+		[ -e "$STATE/media/$1" ] || break
+	done
+	return 0
+}
+
+# The UUID of the file system on $1 (type $2) as blkid prints it, read from
+# the medium itself: the page cache still holds the card taken out. Fails
+# when the medium cannot be read.
+fs_uuid_direct() {
+	local tmp rc=0 uuid=""
+	tmp=$(mktemp "$STATE/.probe.XXXXXX") || return 1
+	if dd if="$1" of="$tmp" bs=64k count=16 iflag=direct status=none 2>/dev/null; then
+		case $2 in
+			# blkid needs the MFT for NTFS: the serial number of the boot
+			# sector, little-endian, as blkid shows it.
+			ntfs) uuid=$(od -An -tx1 -j72 -N8 "$tmp" | tr -s ' \n' ' ' |
+				awk '{ for (i = NF; i > 0; i--) printf "%s", toupper($i) }') ;;
+			*) uuid=$(blkid -p -o value -s UUID "$tmp" 2>/dev/null) ;;
+		esac
+	else
+		rc=1
+	fi
+	rm -f "$tmp"
+	printf '%s' "$uuid"
+	return $rc
+}
+
+# File systems of a card taken out or replaced are unmounted (until then the
+# kernel cannot read the new partition table), the partition table is read
+# again (new partitions come as add events) and a card without a partition
+# table is mounted. A stick that only reported a reset stays mounted.
+media_check() {
+	local disk=$1 file part uuid k i err=""
+	[ "$ENABLE" = 1 ] || return 0
+	[ -b "/dev/$disk" ] || return 0
+	for file in "$STATE"/*; do
+		[ -f "$file" ] || continue
+		part=${file##*/}
+		state_read "$part" || continue
+		[ "$S_DISK" = "$disk" ] || continue
+		# No medium: the kernel reports the size 0. A medium that cannot be
+		# read or carries another file system (or none) is a new card. Without
+		# a key (no UUID) or for UDF (found past the first MiB) it cannot be
+		# told: the file system stays mounted.
+		if [ "$(cat "/sys/block/$disk/size" 2>/dev/null)" != 0 ] &&
+			uuid=$(fs_uuid_direct "/dev/$part" "${S_KEY%%:*}"); then
+			k=${S_KEY#*:}
+			case $S_KEY in
+				'' | udf:*) continue ;;
+			esac
+			[ "$uuid" = "${k%:*}" ] && continue
+		fi
+		log "$part: the medium was taken out or replaced"
+		systemctl stop "$UNIT@$part.service"
+	done
+	# Busy for a moment while a container restarted by the unmount still
+	# holds the old partition: tried for 20 seconds. A card without a
+	# partition table still mounted is the same card: nothing to read.
+	[ -f "$STATE/$disk" ] && return 0
+	for i in $(seq 10); do
+		err=$(blockdev --rereadpt "/dev/$disk" 2>&1) && break
+		sleep 2
+	done
+	[ -z "$err" ] || log "$disk: the partition table could not be read again: $err"
+	udevadm settle --timeout=10
+	if [ "$(prop "/dev/$disk" ID_FS_USAGE)" = filesystem ]; then
+		systemctl start "$UNIT@$disk.service"
+	fi
+	return 0
+}
+
 do_scan() {
 	local dev kname file dir
 	locked fs root_ensure "$BASE"
 	locked fs root_ensure "$SMBVIEW"
 	[ "$ENABLE" = 1 ] || return 0
+	media_poll
 	# System partitions or other file systems switched off: unmount those
 	# that are shared.
 	for file in "$STATE"/*; do
@@ -1003,11 +1133,16 @@ do_scan() {
 			systemctl stop "$UNIT@$kname.service"
 		fi
 	done
-	# The network view: binds of the mounted devices, no folder of anything
+	# The network view: binds of the mounted devices visible on the network
+	# (a hidden one in use stays until it is free), no folder of anything
 	# else (left by a crash).
 	for file in "$STATE"/*; do
 		[ -f "$file" ] || continue
-		smb_visible "$(sed -n 3p "$file")" && smb_show "$(sed -n 1p "$file")"
+		if smb_visible "$(sed -n 3p "$file")"; then
+			smb_show "$(sed -n 1p "$file")"
+		else
+			smb_hide "$(sed -n 1p "$file")"
+		fi
 	done
 	for dir in "$SMBVIEW"/*; do
 		[ -e "$dir" ] || [ -L "$dir" ] || continue
@@ -1065,8 +1200,10 @@ case "${1:-}" in
 	release) do_release ;;
 	containers) do_containers "${2:?}" "${3:?}" ;;
 	nfssync) nfs_sync ;;
+	media) do_media "${2:?}" ;;
+	media-event) do_media_event "${2:?}" ;;
 	*)
-		echo "usage: omv-usbshare mount|umount|cleanup|eject <kname> | reattach|forget <key> | rename <key> <name> | keep|smb <key> on|off | list | scan | remount | release | containers <dir> gone|back | nfssync" >&2
+		echo "usage: omv-usbshare mount|umount|cleanup|eject <kname> | reattach|forget <key> | rename <key> <name> | keep|smb <key> on|off | list | scan | remount | release | containers <dir> gone|back | nfssync | media|media-event <disk>" >&2
 		exit 2
 		;;
 esac

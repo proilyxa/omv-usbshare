@@ -46,12 +46,23 @@ cleanup_runtime() {
 		rmdir "${dir}" 2>/dev/null || true
 	done
 	rm -rf /run/openmediavault-usbshare
+	# Card readers: the kernel default again for the polling the plugin
+	# switched on (removable USB disks polled every 2000 ms).
+	for dev in /sys/block/sd*; do
+		[ "$(cat "${dev}/events_poll_msecs" 2>/dev/null)" = "2000" ] || continue
+		udevadm info --query=property --path="${dev}" 2>/dev/null | grep -qE '^ID_USB_DRIVER=(usb-storage|uas)$' || continue
+		echo -1 >"${dev}/events_poll_msecs" 2>/dev/null || true
+	done
 	# NFS exports of the devices.
 	if [ -e /etc/exports.d/openmediavault-usbshare.exports ]; then
 		rm -f /etc/exports.d/openmediavault-usbshare.exports
 		exportfs -ra 2>/dev/null || true
 	fi
 	rm -f /etc/systemd/system/multi-user.target.wants/openmediavault-usbshare-nfs.path
+	# smb.conf without the settings of this plugin for its SMB share.
+	if grep -q '^# openmediavault-usbshare:' /etc/samba/smb.conf 2>/dev/null; then
+		omv-salt deploy run --quiet samba || true
+	fi
 	# A pending "apply" of this plugin would fail without its salt state. When
 	# nothing else is pending, the revisions of the configuration database
 	# (config.xml.NNNN, kept for "revert") go too, as after an apply.
@@ -83,7 +94,7 @@ PHP
 	done
 	udevadm settle --timeout=10 || true
 	systemctl daemon-reload || true
-	systemctl reset-failed 'openmediavault-usbshare@*' 2>/dev/null || true
+	systemctl reset-failed 'openmediavault-usbshare@*' 'openmediavault-usbshare-media@*' 2>/dev/null || true
 	dpkg-trigger update-workbench
 	dpkg-trigger restart-engined || true
 }
@@ -96,8 +107,19 @@ case "$1" in
 		# The SMB and NFS shares of the shared folder exist only for it.
 		smb_shares=$(omv_config_get_count "/config/services/smb/shares/share[sharedfolderref='${SHAREDFOLDER_UUID}']")
 		nfs_shares=$(omv_config_get_count "/config/services/nfs/shares/share[sharedfolderref='${SHAREDFOLDER_UUID}']")
+		nfs_mntents=$(xmlstarlet sel -t -m "/config/services/nfs/shares/share[sharedfolderref='${SHAREDFOLDER_UUID}']" \
+			-v mntentref -n "${OMV_CONFIG_FILE}" 2>/dev/null | sort -u) || nfs_mntents=""
 		[ "${smb_shares}" = "0" ] || omv_config_delete "/config/services/smb/shares/share[sharedfolderref='${SHAREDFOLDER_UUID}']"
 		[ "${nfs_shares}" = "0" ] || omv_config_delete "/config/services/nfs/shares/share[sharedfolderref='${SHAREDFOLDER_UUID}']"
+		# An NFS share has its bind mount below /export; openmediavault drops it
+		# with the share (unmounted, its directory removed), the same here.
+		export_dirs=""
+		for ref in ${nfs_mntents}; do
+			[ "$(omv_config_get_count "//mntentref[.='${ref}']")" = "0" ] || continue
+			dir=$(omv_config_get "/config/system/fstab/mntent[uuid='${ref}']/dir")
+			omv_config_delete "/config/system/fstab/mntent[uuid='${ref}']"
+			case ${dir} in /export/?*) export_dirs="${export_dirs} ${dir}" ;; esac
+		done
 		if [ "$(omv_config_get_count "//sharedfolderref[.='${SHAREDFOLDER_UUID}']")" = "0" ]; then
 			omv_config_delete "/config/system/shares/sharedfolder[uuid='${SHAREDFOLDER_UUID}']"
 			rmdir /srv/usbshare-smb /srv/usbshare 2>/dev/null || true
@@ -112,6 +134,12 @@ case "$1" in
 		# The services drop the removed shares now, not on the next apply.
 		[ "${smb_shares}" = "0" ] || omv-salt deploy run --quiet samba || true
 		[ "${nfs_shares}" = "0" ] || omv-salt deploy run --quiet nfs || true
+		for dir in ${export_dirs}; do
+			umount "${dir}" 2>/dev/null || umount --lazy "${dir}" 2>/dev/null || true
+			rmdir "${dir}" 2>/dev/null || true
+		done
+		# /etc/fstab without the bind mounts (else systemd mounts them again).
+		[ -z "${export_dirs}" ] || omv-salt deploy run --quiet fstab || true
 	;;
 
 	remove)

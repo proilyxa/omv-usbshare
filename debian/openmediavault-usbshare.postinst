@@ -87,6 +87,12 @@ case "$1" in
 			omv-salt deploy run --quiet usbshare ||
 				omv_warning "The USB share settings could not be applied, nothing is mounted. Run 'omv-salt deploy run usbshare' or apply the settings in the web interface."
 		fi
+		# An SMB share of the shared folder (installed again): its settings
+		# of this plugin (samba/25usbshare.sls).
+		if [ "$(omv_config_get_count "/config/services/smb/shares/share[sharedfolderref='${SHAREDFOLDER_UUID}']")" != "0" ] &&
+			! grep -q '^# openmediavault-usbshare:' /etc/samba/smb.conf 2>/dev/null; then
+			omv-salt deploy run --quiet samba || true
+		fi
 	;;
 
 	abort-upgrade|abort-remove|abort-deconfigure)

@@ -5,7 +5,7 @@ data:
   type: datatablePage
   config:
     autoReload: 5000
-    stateId: b33a1536-f9c6-4e7e-b0ce-98f77fb2b5fd
+    stateId: da48149c-0ca7-4471-bde0-4ceb886a98d2
     sorters:
       - dir: asc
         prop: name

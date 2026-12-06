@@ -8,6 +8,8 @@ memory card and it appears as a folder in the shared folder `usbshare`, ready fo
 - Each device can be hidden from the network or passed to a Docker or Podman container.
 - Removing the plugin leaves the system as it was.
 
+![Devices](docs/images/devices.jpg)
+
 Requires openmediavault 8.8 or later. License GPL-3+.
 
 ## Install
@@ -39,6 +41,8 @@ Storage -> USB Share -> Devices lists what is plugged in. Each device is mounted
 Shares). Devices then come and go inside it. To hide a device, uncheck "Visible in SMB" in Edit.
 
 **Containers.** In Edit, turn on "Keep folder when unplugged" and bind the folder with `rslave`:
+
+![Edit](docs/images/edit.jpg)
 
 ```yaml
 volumes:

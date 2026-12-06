@@ -106,6 +106,11 @@ Without "Keep folder when unplugged" the folder of an absent device disappears, 
 
 Storage -> USB Share:
 
+![Devices](images/devices.jpg)
+![Edit](images/edit.jpg)
+![Eject](images/eject.jpg)
+![Settings](images/settings.jpg)
+
 - **Devices**: devices plugged in and (with "Show unplugged devices") the remembered ones.
   - Columns: folder, path (tooltip and copy button), connected, keep folder, SMB, file system, model, size, free. The column menu adds device, label, used, read-only, last seen.
   - Buttons: Eject, Reattach, Edit (folder name, "Keep folder when unplugged", "Visible in SMB"), Forget (unplugged devices).

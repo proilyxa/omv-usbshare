@@ -1,0 +1,166 @@
+# Russian translation of openmediavault-usbshare.
+# This file is distributed under the same license as the openmediavault-usbshare package (GPL-3+).
+msgid ""
+msgstr ""
+"Project-Id-Version: openmediavault-usbshare\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: ru_RU\n"
+"Plural-Forms: nplurals=4; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<12 || n%100>14) ? 1 : n%10==0 || (n%10>=5 && n%10<=9) || (n%100>=11 && n%100<=14)? 2 : 3);\n"
+
+msgid "Folder"
+msgstr "Папка"
+
+msgid "Path"
+msgstr "Путь"
+
+msgid "Mounted"
+msgstr "Смонтировано"
+
+msgid "Keep folder"
+msgstr "Папка сохраняется"
+
+msgid "Network"
+msgstr "Сеть"
+
+msgid "Device"
+msgstr "Устройство"
+
+msgid "File system"
+msgstr "Файловая система"
+
+msgid "Label"
+msgstr "Метка"
+
+msgid "Model"
+msgstr "Модель"
+
+msgid "Size"
+msgstr "Размер"
+
+msgid "Used"
+msgstr "Занято"
+
+msgid "Free"
+msgstr "Свободно"
+
+msgid "Read-only"
+msgstr "Только чтение"
+
+msgid "Last seen"
+msgstr "Последнее подключение"
+
+msgid "Eject"
+msgstr "Извлечь"
+
+msgid "Do you really want to eject this device? All its file systems are unmounted, a hard disk spins down, and the device can be removed afterwards. To use it again, plug it in again or press Reattach while it is still plugged in."
+msgstr "Извлечь это устройство? Все его файловые системы будут размонтированы, жёсткий диск остановится, после этого устройство можно отключить. Чтобы снова им пользоваться, подключите его заново или нажмите «Подключить снова», пока оно не вынуто."
+
+msgid "Ejecting the device ..."
+msgstr "Извлечение устройства ..."
+
+msgid "Release"
+msgstr "Освободить"
+
+msgid "Release this device? Its file systems are unmounted and the plugin leaves the device alone while it stays plugged in, for example to add it in File Systems. It is mounted again when it is plugged in again or with Reattach."
+msgstr "Освободить это устройство? Его файловые системы будут размонтированы, и плагин не будет трогать устройство, пока оно подключено, например чтобы добавить его в «Файловые системы». Оно снова будет смонтировано после переподключения или по кнопке «Подключить снова»."
+
+msgid "Releasing the device ..."
+msgstr "Освобождение устройства ..."
+
+msgid "Reattach"
+msgstr "Подключить снова"
+
+msgid "Reattaching the device, a disk may take a few seconds to spin up ..."
+msgstr "Повторное подключение устройства, раскрутка диска может занять несколько секунд ..."
+
+msgid "Edit"
+msgstr "Изменить"
+
+msgid "Folder of the device"
+msgstr "Папка устройства"
+
+msgid "Folder name"
+msgstr "Имя папки"
+
+msgid "The device always gets this folder in /srv/usbshare."
+msgstr "Устройство всегда получает эту папку в /srv/usbshare."
+
+msgid "Keep folder when unplugged"
+msgstr "Сохранять папку при отключении"
+
+msgid "For containers. While the device is away the folder stays, empty and write-protected. Bind it with /srv/usbshare/FOLDER:/data:rslave."
+msgstr "Для контейнеров. Пока устройства нет, папка остаётся пустой и защищённой от записи. Подключайте её так: /srv/usbshare/ПАПКА:/data:rslave."
+
+msgid "Visible on the network"
+msgstr "Видно в сети"
+
+msgid "Show the device in the shared folder 'usbshare' (SMB, NFS). It stays in /srv/usbshare either way."
+msgstr "Показывать устройство в общей папке 'usbshare' (SMB, NFS). В /srv/usbshare оно есть в любом случае."
+
+msgid "Save"
+msgstr "Сохранить"
+
+msgid "Forget"
+msgstr "Забыть"
+
+msgid "Forget this device? Its folder name becomes free; plugged in again, it gets a new one."
+msgstr "Забыть это устройство? Имя его папки освободится; при следующем подключении оно получит новое."
+
+msgid "Enabled"
+msgstr "Включено"
+
+msgid "Mount USB devices in /srv/usbshare. To share them, create an SMB or NFS share on the shared folder 'usbshare'."
+msgstr "Монтировать USB-устройства в /srv/usbshare. Чтобы открыть к ним доступ по сети, создайте ресурс SMB или NFS на общей папке 'usbshare'."
+
+msgid "Folder names"
+msgstr "Имена папок"
+
+msgid "How a new device is named. The name then stays with the device; change it in Devices."
+msgstr "Как называть новое устройство. Имя затем закрепляется за ним; изменить его можно в «Устройствах»."
+
+msgid "Numbers (usb1, usb2, ...)"
+msgstr "Номера (usb1, usb2, ...)"
+
+msgid "File system label"
+msgstr "Метка файловой системы"
+
+msgid "Other file systems"
+msgstr "Другие файловые системы"
+
+msgid "Also mount ext2, ext3, btrfs, xfs, f2fs, HFS+, UDF and ISO 9660. Their kernel drivers are less safe with damaged or crafted media."
+msgstr "Монтировать также ext2, ext3, btrfs, xfs, f2fs, HFS+, UDF и ISO 9660. Их драйверы в ядре хуже защищены от повреждённых или специально испорченных носителей."
+
+msgid "Show system partitions"
+msgstr "Показывать системные разделы"
+
+msgid "Also mount EFI boot partitions of GPT disks. They hold boot files, not data."
+msgstr "Монтировать также загрузочные разделы EFI на дисках GPT. На них загрузочные файлы, а не данные."
+
+msgid "Show unplugged devices"
+msgstr "Показывать отключённые устройства"
+
+msgid "Also list remembered devices that are not plugged in, to rename or forget them."
+msgstr "Показывать в списке запомненные устройства, которые сейчас не подключены, чтобы переименовать или забыть их."
+
+msgid "Restart containers without rslave"
+msgstr "Перезапускать контейнеры без rslave"
+
+msgid "Containers that bind all of /srv/usbshare or /srv/usbshare-net without rslave (like the File Browser plugin) do not see a device plugged in later. Turned on, they are restarted when a device is mounted, which cuts off a write in progress in them (an upload, a copy). Off, restart them yourself or bind with rslave."
+msgstr "Контейнеры, к которым /srv/usbshare или /srv/usbshare-net подключены целиком без rslave (например, плагин File Browser), не видят устройства, подключённые позже. Если включено, они перезапускаются при монтировании устройства, и это обрывает идущую в них запись (загрузку, копирование). Если выключено, перезапускайте их сами или подключайте с rslave."
+
+msgid "Mount all devices read-only."
+msgstr "Монтировать все устройства только для чтения."
+
+msgid "Devices"
+msgstr "Устройства"
+
+msgid "Settings"
+msgstr "Настройки"
+
+msgid "USB Share"
+msgstr "USB-накопители"
+
+msgid "Updated USB share settings."
+msgstr "Настройки USB-накопителей сохранены."

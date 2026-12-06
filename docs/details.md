@@ -201,7 +201,7 @@ Pages), `apt/publish.sh`, signed with the key in the secret `APT_SIGNING_KEY`. `
 - **A device pulled out without Eject while it is written to** may lose data.
 - **Container restarts:** Docker and rootful Podman; rootless Podman and named volumes are not tracked.
 - **macOS NFS client** (NFSv4): reading and writing work, macOS mounts the nested exports of the volumes by itself. But `umount` of these nested mount points by a regular user hung in the macOS kernel on the test machine and took `mount` and `df -h` with it; `umount -f`, `sudo umount -f` and `diskutil unmount force` hung too, and the server got no requests. On macOS, use SMB.
-- **The web interface** is in English only.
+- **The web interface** is in English and Russian (`usr/share/openmediavault/locale/ru_RU`); words openmediavault itself translates (Save, Settings, ...) come from its own translation.
 
 ## Tested (2026-12-06)
 

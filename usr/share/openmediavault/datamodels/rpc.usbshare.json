@@ -32,6 +32,10 @@
 				"otherfs": {
 					"type": "boolean",
 					"required": true
+				},
+				"restartcontainers": {
+					"type": "boolean",
+					"required": true
 				}
 			}
 		}

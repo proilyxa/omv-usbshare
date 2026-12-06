@@ -34,6 +34,10 @@
 		"otherfs": {
 			"type": "boolean",
 			"default": false
+		},
+		"restartcontainers": {
+			"type": "boolean",
+			"default": false
 		}
 	}
 }

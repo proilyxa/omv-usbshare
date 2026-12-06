@@ -64,6 +64,7 @@ READONLY=0
 NAMING=number
 SYSTEMPARTS=0
 OTHERFS=0
+RESTARTCONTAINERS=0
 # shellcheck source=/dev/null
 [ -r "$CONF" ] && . "$CONF"
 
@@ -487,9 +488,10 @@ containers_refresh() {
 #   or /srv/usbshare-net): "gone", all of them (they would hold the gone file
 #   system); "back", those without rslave/rshared;
 # - bound to a root (/srv/usbshare, /srv/usbshare-net) without
-#   rslave/rshared: always; such a container sees a device mounted after it
-#   started as an empty folder (the File Browser plugin binds a shared
-#   folder this way).
+#   rslave/rshared: only with the setting "Restart containers without
+#   rslave" (a restart cuts off a write in progress to another device);
+#   such a container sees a device mounted after it started as an empty
+#   folder (the File Browser plugin binds a shared folder this way).
 # Binds of /srv or / are left alone (monitoring containers bind them).
 #   $1 folder (/srv/usbshare/<name>), $2 gone|back.
 do_containers() {
@@ -500,7 +502,8 @@ do_containers() {
 		[ -n "$ids" ] || continue
 		# shellcheck disable=SC2086
 		ids=$(timeout 10 "$engine" inspect --format '{{.Id}}{{"\t"}}{{index .Config.Labels "PODMAN_SYSTEMD_UNIT"}}{{range .Mounts}}{{"\t"}}{{.Type}}|{{.Source}}|{{.Propagation}}{{end}}' $ids 2>/dev/null |
-			awk -F'\t' -v dir="$dir" -v ndir="$NETVIEW/${dir##*/}" -v base="$BASE" -v net="$NETVIEW" -v event="$event" '{
+			awk -F'\t' -v dir="$dir" -v ndir="$NETVIEW/${dir##*/}" -v base="$BASE" -v net="$NETVIEW" -v event="$event" \
+			-v roots="$RESTARTCONTAINERS" '{
 				for (i = 3; i <= NF; i++) {
 					split($i, m, "|")
 					if (m[1] != "bind") continue
@@ -509,7 +512,7 @@ do_containers() {
 					if (m[2] == dir || index(m[2], dir "/") == 1 || m[2] == ndir || index(m[2], ndir "/") == 1) {
 						if (event == "back" && slave) continue
 					} else if (m[2] == base || m[2] == net) {
-						if (slave) continue
+						if (slave || roots != 1) continue
 					} else continue
 					print substr($1, 1, 12) "|" $2; break
 				}

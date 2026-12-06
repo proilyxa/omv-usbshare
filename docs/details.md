@@ -87,8 +87,11 @@ All devices at once: `- /srv/usbshare:/usb:rslave`, inside `/usb/usb1`, ... No r
 
 A container that binds all of `/srv/usbshare` or `/srv/usbshare-net` without `rslave` (Docker's default; the
 File Browser plugin binds its shared folder this way) sees a device mounted after it started as an empty folder.
-Such containers are restarted when a device is mounted, and when a kept folder's device goes away. Several devices
-at once (boot, a dock) restart a container once. A container run by a systemd unit (Podman quadlet, File Browser)
+With "Restart containers without rslave" (Settings, off by default) such containers are restarted when a device
+is mounted, and when a kept folder's device goes away; a restart cuts off a write in progress in them, also to
+another device. Off, they are left alone: restart them yourself or bind with `rslave`. A device removed from the
+network view disappears from them anyway (its folder is deleted, the kernel detaches the mount everywhere), so
+File Browser never keeps an ejected device. Several devices at once (boot, a dock) restart a container once. A container run by a systemd unit (Podman quadlet, File Browser)
 is restarted through the unit: `podman restart` would stop it for good. Binds of `/srv` or `/` are left alone
 (monitoring containers bind them).
 
@@ -130,6 +133,7 @@ Storage -> USB Share:
   - "Other file systems": off;
   - "Show system partitions": off;
   - "Show unplugged devices": off, as on Synology; devices ejected but still plugged in are always shown;
+  - "Restart containers without rslave": off; see the container section;
   - "Read-only": switched with `remount`, nothing is unmounted.
 
 ## Installation
@@ -243,13 +247,13 @@ NTFS).
 - **NFS** (Linux client, v4.2 and v3; macOS, v4):
   - reading every file system except exFAT; writing from macOS to FAT;
   - hiding and showing, Eject and Reattach while the export is mounted: changes are visible at once.
-- **File Browser plugin** (openmediavault-filebrowser 8.0.10, Podman quadlet) on the shared folder `usbshare`: a device plugged in or reattached appears after the plugin restarts its unit; an ejected device disappears; Eject of a kept folder waits for the restart.
+- **File Browser plugin** (openmediavault-filebrowser 8.0.10, Podman quadlet) on the shared folder `usbshare`: with "Restart containers without rslave" a device plugged in or reattached appears after the plugin restarts its unit; without, it stays an empty folder until File Browser is restarted; an ejected device disappears either way.
 - **USB Backup plugin** (openmediavault-usbbackup 8.0.3): creating a job releases the device at once; plugged in again, the job mounts it, copies and unmounts it while the plugin skips it; deleting the job brings the device back.
 - **Docker and Podman:**
   - "Keep folder when unplugged": containers restarted when the device is pulled out; on plugging in `rslave` picked it up by itself, without `rslave` the container was restarted;
   - Docker: reboot with `unless-stopped`;
   - warning on removal (Docker and Podman);
-  - containers binding `/srv/usbshare` and `/srv/usbshare-net` without `rslave`: restarted once when a device is mounted, then they see it;
+  - containers binding `/srv/usbshare` and `/srv/usbshare-net` without `rslave`: with the setting, restarted once when a device is mounted, then they see it; without, not restarted;
   - Eject waits for them (14 s), and rolls back when a process keeps its own copy of the mount (`unshare -m`).
 - **Web interface in a browser:**
   - table, tooltips, copying the path;

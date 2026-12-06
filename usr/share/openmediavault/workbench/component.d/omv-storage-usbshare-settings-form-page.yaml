@@ -43,6 +43,11 @@ data:
         hint: _("Also list remembered devices that are not plugged in, to rename or forget them.")
         value: false
       - type: checkbox
+        name: restartcontainers
+        label: _("Restart containers without rslave")
+        hint: _("Containers that bind all of /srv/usbshare or /srv/usbshare-net without rslave (like the File Browser plugin) do not see a device plugged in later. Turned on, they are restarted when a device is mounted, which cuts off a write in progress in them (an upload, a copy). Off, restart them yourself or bind with rslave.")
+        value: false
+      - type: checkbox
         name: readonly
         label: _("Read-only")
         hint: _("Mount all devices read-only.")

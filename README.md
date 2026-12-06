@@ -50,8 +50,12 @@ volumes:
 ```
 
 While the device is away the folder stays empty and read-only, so nothing is written to the system disk.
-Containers without `rslave` are restarted when the device comes and goes; so are containers that bind all of
-`/srv/usbshare` or `/srv/usbshare-net` without `rslave` (the File Browser plugin on the shared folder `usbshare`).
+Containers without `rslave` are restarted when the device comes and goes.
+
+A container that binds all of `/srv/usbshare` or `/srv/usbshare-net` without `rslave` (the File Browser plugin on
+the shared folder `usbshare`) sees a device plugged in later as an empty folder. Bind it with `rslave`, restart it
+yourself, or turn on "Restart containers without rslave" in Settings: it then restarts them when a device is
+mounted, which cuts off a write in progress in them.
 
 **Eject** before pulling a device out. If a file is still open, Eject refuses.
 

@@ -13,6 +13,7 @@ configure_usbshare:
         NAMING={{ 'label' if config.naming == 'label' else 'number' }}
         SYSTEMPARTS={{ 1 if config.systemparts | to_bool else 0 }}
         OTHERFS={{ 1 if config.otherfs | to_bool else 0 }}
+        RESTARTCONTAINERS={{ 1 if config.restartcontainers | to_bool else 0 }}
     - user: root
     - group: root
     - mode: '0644'

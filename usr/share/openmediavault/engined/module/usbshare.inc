@@ -6,7 +6,7 @@
  */
 class UsbShare extends \OMV\Engine\Module\ServiceAbstract implements \OMV\Engine\Notify\IListener
 {
-    // The shared folder "usbshare" (/srv/usbshare-smb) created by postinst.
+    // The shared folder "usbshare" (/srv/usbshare-net) created by postinst.
     private const SHAREDFOLDER_UUID = "96ae8043-ef35-46a0-8eba-d43e64a0984f";
 
     public function getName()
@@ -21,7 +21,7 @@ class UsbShare extends \OMV\Engine\Module\ServiceAbstract implements \OMV\Engine
 
     /**
      * Refuse deleting the shared folder of this plugin: deleting it with its
-     * content runs "rm -r" on /srv/usbshare-smb, which reaches through the
+     * content runs "rm -r" on /srv/usbshare-net, which reaches through the
      * bind mounts into every visible USB device. Removing the plugin removes
      * the shared folder safely.
      */

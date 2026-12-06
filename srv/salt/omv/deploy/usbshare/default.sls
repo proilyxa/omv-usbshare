@@ -26,7 +26,7 @@ create_usbshare_dir:
 
 create_usbshare_network_view_dir:
   file.directory:
-    - name: "/srv/usbshare-smb"
+    - name: "/srv/usbshare-net"
     - user: root
     - group: root
     - dir_mode: 755

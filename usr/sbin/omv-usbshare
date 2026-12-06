@@ -8,7 +8,7 @@
 # Every USB file system is mounted in its own folder below /srv/usbshare
 # (server, containers). The folder name is pinned to the file system (type,
 # UUID and size) the first time it is seen: usb1, usb2, ... or its label.
-# Folders visible on the network are bound into /srv/usbshare-smb, the shared
+# Folders visible on the network are bound into /srv/usbshare-net, the shared
 # folder "usbshare". Its SMB and NFS shares are the administrator's; the
 # plugin adds kernel oplocks to the SMB share (samba/25usbshare.sls) and an
 # NFS export with its own fsid for every device (/etc/exports.d).
@@ -51,7 +51,7 @@ export LC_ALL=C.UTF-8
 
 CONF=/etc/openmediavault/usbshare.conf
 BASE=/srv/usbshare
-SMBVIEW=/srv/usbshare-smb
+NETVIEW=/srv/usbshare-net
 STATE=/run/openmediavault-usbshare
 LIB=/var/lib/openmediavault-usbshare
 REGISTRY=$LIB/devices.json
@@ -317,10 +317,10 @@ smb_visible() {
 }
 
 smb_show() {
-	local src="$BASE/$1" dst="$SMBVIEW/$1"
+	local src="$BASE/$1" dst="$NETVIEW/$1"
 	mountpoint -q "$src" || return 0
 	if ! mountpoint -q "$dst"; then
-		folder_make "$SMBVIEW" "$1" || return 1
+		folder_make "$NETVIEW" "$1" || return 1
 		mount --bind "$src" "$dst" && mount --make-private "$dst" || return 1
 	fi
 	nfs_sync
@@ -329,7 +329,7 @@ smb_show() {
 # $2 --force: a folder in use (an open file over SMB) goes lazily; without,
 # a folder in use stays and the call fails.
 smb_hide() {
-	local dst="$SMBVIEW/$1" expdir
+	local dst="$NETVIEW/$1" expdir
 	# nfsd holds an exported folder: unexport it first, then its copies below
 	# /export go.
 	nfs_sync "$1"
@@ -349,7 +349,7 @@ smb_hide() {
 			umount --lazy "$dst"
 		fi
 	fi
-	folder_remove "$SMBVIEW" "$1"
+	folder_remove "$NETVIEW" "$1"
 	return 0
 }
 
@@ -413,13 +413,13 @@ nfs_sync() {
 				name=$(sed -n 1p "$file")
 				key=$(sed -n 3p "$file")
 				[ "$name" = "$skip" ] && continue
-				mountpoint -q "$SMBVIEW/$name" || continue
+				mountpoint -q "$NETVIEW/$name" || continue
 				# The kernel cannot export exFAT over NFS.
 				[ "$(prop "/dev/${file##*/}" ID_FS_TYPE)" = exfat ] && continue
 				# A device mounted before openmediavault bound the shared folder
 				# below /export is not in that bind yet.
 				if [ -d "$expdir/$name" ] && ! mountpoint -q "$expdir/$name"; then
-					mount --bind "$SMBVIEW/$name" "$expdir/$name" && mount --make-private "$expdir/$name"
+					mount --bind "$NETVIEW/$name" "$expdir/$name" && mount --make-private "$expdir/$name"
 				fi
 				mountpoint -q "$expdir/$name" || continue
 				new="$new$(nfs_path "$expdir/$name") $client(fsid=$(nfs_fsid "${key:-$name}")${opts:+,$opts})"$'\n'
@@ -753,7 +753,7 @@ disk_used_elsewhere() {
 			/dev/"$disk" | /dev/"$disk"[0-9]* | /dev/"$disk"p[0-9]*)
 				target=$(printf '%b' "$target")
 				case $target in
-					"$BASE"/* | "$SMBVIEW"/*) ;;
+					"$BASE"/* | "$NETVIEW"/*) ;;
 					*)
 						# Its NFS copy below /export is ours too.
 						if ! grep -qxF "${target%/*}" <<<"$exports"; then
@@ -1122,7 +1122,7 @@ media_check() {
 do_scan() {
 	local dev kname file dir
 	locked fs root_ensure "$BASE"
-	locked fs root_ensure "$SMBVIEW"
+	locked fs root_ensure "$NETVIEW"
 	[ "$ENABLE" = 1 ] || return 0
 	media_poll
 	# System partitions or other file systems switched off: unmount those
@@ -1146,9 +1146,9 @@ do_scan() {
 			smb_hide "$(sed -n 1p "$file")"
 		fi
 	done
-	for dir in "$SMBVIEW"/*; do
+	for dir in "$NETVIEW"/*; do
 		[ -e "$dir" ] || [ -L "$dir" ] || continue
-		mountpoint -q "$dir" || folder_remove "$SMBVIEW" "${dir##*/}"
+		mountpoint -q "$dir" || folder_remove "$NETVIEW" "${dir##*/}"
 	done
 	nfs_sync
 	for dev in /sys/class/block/*; do

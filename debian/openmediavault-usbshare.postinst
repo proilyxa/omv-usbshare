@@ -6,12 +6,12 @@ set -e
 . /usr/share/openmediavault/scripts/helper-functions
 
 # The same UUIDs on all systems.
-# The shared folder "usbshare": the network view /srv/usbshare-smb.
+# The shared folder "usbshare": the network view /srv/usbshare-net.
 SHAREDFOLDER_UUID="96ae8043-ef35-46a0-8eba-d43e64a0984f"
 # A hidden mount point of the root file system owned by this plugin, the
 # same kind of entry openmediavault-sharerootfs creates (with its own UUID).
 MNTENT_UUID="647ead17-6293-4d68-bae5-0cc41b1c947c"
-VIEW_RELDIR="srv/usbshare-smb/"
+VIEW_RELDIR="srv/usbshare-net/"
 
 create_mntent() {
 	omv_config_exists "/config/system/fstab/mntent[uuid='${MNTENT_UUID}']" && return 0
@@ -55,7 +55,7 @@ create_sharedfolder() {
 	object="${object}<reldirpath>${VIEW_RELDIR}</reldirpath>"
 	object="${object}<privileges></privileges>"
 	omv_config_add_node_data "/config/system/shares" "sharedfolder" "${object}"
-	echo "Created the shared folder '${name}' (/srv/usbshare-smb)."
+	echo "Created the shared folder '${name}' (/srv/usbshare-net)."
 }
 
 case "$1" in
@@ -71,7 +71,7 @@ case "$1" in
 		# Device folders (server, containers) and the network view, owned by
 		# root, 0755; the deployment below makes them immutable.
 		[ -d /srv/usbshare ] || mkdir -m 0755 /srv/usbshare
-		[ -d /srv/usbshare-smb ] || mkdir -m 0755 /srv/usbshare-smb
+		[ -d /srv/usbshare-net ] || mkdir -m 0755 /srv/usbshare-net
 		if create_mntent; then
 			create_sharedfolder
 		fi

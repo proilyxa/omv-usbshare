@@ -3,7 +3,7 @@
 set -e
 
 # Containers (Docker or rootful Podman, running or not) with a bind volume
-# below /srv/usbshare or /srv/usbshare-smb. After the removal nothing mounts
+# below /srv/usbshare or /srv/usbshare-net. After the removal nothing mounts
 # the devices there: started again, the engine creates the missing folder on
 # the system disk and the container writes there instead of to the device.
 warn_containers() {
@@ -14,7 +14,7 @@ warn_containers() {
 		[ -n "${ids}" ] || continue
 		# shellcheck disable=SC2086
 		found="${found}$(timeout 10 "${engine}" inspect --format '{{.Name}}{{range .Mounts}}{{if eq .Type "bind"}}{{"\t"}}{{.Source}}{{end}}{{end}}' ${ids} 2>/dev/null |
-			awk -F'\t' '{ for (i = 2; i <= NF; i++) if ($i ~ /^\/srv\/usbshare(-smb)?(\/|$)/) { sub(/^\//, "", $1); print "  " $1 ": " $i } }')
+			awk -F'\t' '{ for (i = 2; i <= NF; i++) if ($i ~ /^\/srv\/usbshare(-net)?(\/|$)/) { sub(/^\//, "", $1); print "  " $1 ": " $i } }')
 "
 	done
 	# "docker" may be Podman (podman-docker): each container once.

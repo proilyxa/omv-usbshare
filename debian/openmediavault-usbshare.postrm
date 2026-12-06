@@ -32,15 +32,15 @@ cleanup_runtime() {
 	done
 	# Mounts left behind (prerm unmounted them already): devices, network
 	# view, deepest first.
-	findmnt --list --noheadings --output TARGET | grep -E '^/srv/usbshare(-smb)?/' | sort -r |
+	findmnt --list --noheadings --output TARGET | grep -E '^/srv/usbshare(-net)?/' | sort -r |
 		while IFS= read -r target; do
 			umount --lazy "${target}" || true
 		done
 	# The roots are immutable while the plugin is installed; then device
 	# folders, also the write-protected ones of devices "for containers":
 	# only empty directories go.
-	chattr -i /srv/usbshare /srv/usbshare-smb 2>/dev/null || true
-	for dir in /srv/usbshare/* /srv/usbshare-smb/*; do
+	chattr -i /srv/usbshare /srv/usbshare-net 2>/dev/null || true
+	for dir in /srv/usbshare/* /srv/usbshare-net/*; do
 		[ -d "${dir}" ] || continue
 		chattr -i "${dir}" 2>/dev/null || true
 		rmdir "${dir}" 2>/dev/null || true
@@ -122,9 +122,9 @@ case "$1" in
 		done
 		if [ "$(omv_config_get_count "//sharedfolderref[.='${SHAREDFOLDER_UUID}']")" = "0" ]; then
 			omv_config_delete "/config/system/shares/sharedfolder[uuid='${SHAREDFOLDER_UUID}']"
-			rmdir /srv/usbshare-smb /srv/usbshare 2>/dev/null || true
+			rmdir /srv/usbshare-net /srv/usbshare 2>/dev/null || true
 		else
-			omv_warning "The shared folder 'usbshare' is still used by another service, it was kept (/srv/usbshare-smb)."
+			omv_warning "The shared folder 'usbshare' is still used by another service, it was kept (/srv/usbshare-net)."
 		fi
 		if [ "$(omv_config_get_count "//mntentref[.='${MNTENT_UUID}']")" = "0" ]; then
 			omv_config_delete "/config/system/fstab/mntent[uuid='${MNTENT_UUID}']"

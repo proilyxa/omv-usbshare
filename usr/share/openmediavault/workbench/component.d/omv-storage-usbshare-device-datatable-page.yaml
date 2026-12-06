@@ -31,7 +31,7 @@ data:
         minWidth: 180
         sortable: true
         cellTemplateName: copyToClipboard
-      - name: _("Connected")
+      - name: _("Mounted")
         prop: connected
         flexGrow: 1
         minWidth: 110
@@ -43,7 +43,7 @@ data:
         minWidth: 110
         sortable: true
         cellTemplateName: checkIcon
-      - name: _("SMB")
+      - name: _("Network")
         prop: smb
         flexGrow: 1
         minWidth: 70
@@ -160,7 +160,7 @@ data:
               - type: textInput
                 name: name
                 label: _("Folder name")
-                hint: _("The folder in /srv/usbshare. The device always gets this folder, no other device gets it. A plugged-in device is remounted.")
+                hint: _("The device always gets this folder in /srv/usbshare.")
                 value: "{{ _selected[0].name | safe }}"
                 validators:
                   required: true
@@ -168,12 +168,12 @@ data:
               - type: checkbox
                 name: keep
                 label: _("Keep folder when unplugged")
-                hint: _("For devices used by Docker or Podman containers. While the device is away its folder stays, empty and write-protected, so the path is valid and nothing is written to the system disk. Bind it with /srv/usbshare/FOLDER:/data:rslave. Containers that bind the folder are restarted when the device goes away, and when it comes back if they do not use rslave.")
+                hint: _("For containers. While the device is away the folder stays, empty and write-protected. Bind it with /srv/usbshare/FOLDER:/data:rslave.")
                 value: "{{ _selected[0].keep }}"
               - type: checkbox
                 name: smb
-                label: _("Visible in SMB")
-                hint: _("Show the folder in the shared folder usbshare (SMB, NFS). Hidden, it is not there at all, for clients already connected too; on the server (/srv/usbshare, Docker) it stays as it is.")
+                label: _("Visible on the network")
+                hint: _("Show the device in the shared folder 'usbshare' (SMB, NFS). It stays in /srv/usbshare either way.")
                 value: "{{ _selected[0].smb }}"
             buttons:
               submit:

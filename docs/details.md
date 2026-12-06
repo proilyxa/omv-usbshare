@@ -20,7 +20,7 @@ License GPL-3+. Requires openmediavault 8.8 or later.
 plugged in  - udev (90-openmediavault-usbshare.rules, driver usb-storage or uas)
               + openmediavault-usbshare@sdb1.service
                  + omv-usbshare mount sdb1 -> /srv/usbshare/usb1              (server, containers)
-                                           -> bind to /srv/usbshare-smb/usb1   (shared folder usbshare: SMB, NFS)
+                                           -> bind to /srv/usbshare-net/usb1   (shared folder usbshare: SMB, NFS)
 pulled out  - the unit stops -> unmount; ExecStopPost removes what an interrupted mount left
 Eject       - unmount every partition of the disk (all or nothing), spin a hard disk down, detach the disk
 Reattach    - a disk ejected but still plugged in: reconnect the USB device (or rescan its SCSI host)
@@ -30,7 +30,7 @@ card        - the kernel polls the card reader (2 s) - udev change - openmediava
 
 - Directories:
   - `/srv/usbshare/<name>`: every mounted volume; the path for the server and containers.
-  - `/srv/usbshare-smb/<name>`: only the volumes visible on the network; this is the shared folder `usbshare`.
+  - `/srv/usbshare-net/<name>`: only the volumes visible on the network; this is the shared folder `usbshare`.
 - Every partition gets its own folder. Eject on any partition detaches the whole disk.
 - Mounting:
   - always `nosuid,nodev,noexec,noatime`;
@@ -49,7 +49,7 @@ card        - the kernel polls the card reader (2 s) - udev change - openmediava
 
 ## Security
 
-- **The roots are immutable.** `/srv/usbshare` and `/srv/usbshare-smb` belong to root, mode 755, immutable flag. Nobody can create a file, folder or symlink in them, not even root in a container: Docker has no `CAP_LINUX_IMMUTABLE` by default. The plugin clears the flag for a moment under a lock and refuses anything there that is not a real directory owned by root. Planting a symlink to make root mount a device into, say, `/etc/cron.d` does not work (tested). A container bound to the folder of an absent device does not start instead of writing to the system disk.
+- **The roots are immutable.** `/srv/usbshare` and `/srv/usbshare-net` belong to root, mode 755, immutable flag. Nobody can create a file, folder or symlink in them, not even root in a container: Docker has no `CAP_LINUX_IMMUTABLE` by default. The plugin clears the flag for a moment under a lock and refuses anything there that is not a real directory owned by root. Planting a symlink to make root mount a device into, say, `/etc/cron.d` does not work (tested). A container bound to the folder of an absent device does not start instead of writing to the system disk.
 - **Deleting the shared folder `usbshare` is refused.** Deleting it "with content" would run `rm -r` through the bind mounts and erase the data on the devices. Removing the plugin removes the folder.
 - **Rare file systems only on request.** ext2, ext3, btrfs, xfs, f2fs, HFS+, UDF and ISO 9660 are mounted only with "Other file systems": their kernel drivers are not made for crafted images.
 - **RPC.** Every method is for administrators only; parameters are checked against a schema and escaped before they reach a shell.
@@ -57,7 +57,7 @@ card        - the kernel polls the card reader (2 s) - udev change - openmediava
 
 ## Network visibility
 
-Every volume has a "Visible in SMB" checkbox (Edit, column "SMB"), on by default. A hidden volume is not in the
+Every volume has a "Visible on the network" checkbox (Edit, column "Network"), on by default. A hidden volume is not in the
 shared folder at all; on the server (`/srv/usbshare`, containers) it stays.
 
 - **SMB.** Folders with the same name on other devices are not affected. The content of a hidden volume is gone at once, also for clients already connected.
@@ -66,7 +66,7 @@ shared folder at all; on the server (`/srv/usbshare`, containers) it stays.
 - **NFS.**
   - openmediavault exports a shared folder through a bind mount at `/export/<name>`. Nested file systems without an `fsid` of their own show up on the client as `Stale file handle`. So the plugin maintains `/etc/exports.d/openmediavault-usbshare.exports`: a line for every visible volume in every NFS share of `usbshare`, with the clients and options of that share and a stable `fsid`. `/etc/exports` stays openmediavault's. The path unit `openmediavault-usbshare-nfs.path` rewrites the file whenever openmediavault rewrites `/etc/exports`.
   - Hiding, ejecting and plugging in are visible to the client at once.
-  - The plugin makes openmediavault's bind at `/export/<name>` private: otherwise the copies of the volumes below `/export` would come back into `/srv/usbshare-smb` on top of its binds through the shared mount group.
+  - The plugin makes openmediavault's bind at `/export/<name>` private: otherwise the copies of the volumes below `/export` would come back into `/srv/usbshare-net` on top of its binds through the shared mount group.
   - The kernel cannot export exFAT over NFS: such volumes do not appear in NFS.
   - FAT, exFAT and NTFS belong to root:users, so with `root_squash` a client needs a user of group 100 to write (or `all_squash,anongid=100` in the share options).
 
@@ -112,8 +112,8 @@ Storage -> USB Share:
 ![Settings](images/settings.jpg)
 
 - **Devices**: devices plugged in and (with "Show unplugged devices") the remembered ones.
-  - Columns: folder, path (tooltip and copy button), connected, keep folder, SMB, file system, model, size, free. The column menu adds device, label, used, read-only, last seen.
-  - Buttons: Eject, Reattach, Edit (folder name, "Keep folder when unplugged", "Visible in SMB"), Forget (unplugged devices).
+  - Columns: folder, path (tooltip and copy button), mounted, keep folder, network, file system, model, size, free. The column menu adds device, label, used, read-only, last seen.
+  - Buttons: Eject, Reattach, Edit (folder name, "Keep folder when unplugged", "Visible on the network"), Forget (unplugged devices).
 - **Settings**, applied with Apply:
   - "Enabled": on; turning it off unmounts everything;
   - "Folder names": numbers or labels;
@@ -126,7 +126,7 @@ Storage -> USB Share:
 
 Depends on `jq`, `udev`, `e2fsprogs`, `smartmontools`. `postinst` creates a hidden mount point of `/` (UUID
 `647ead17-6293-4d68-bae5-0cc41b1c947c`, the same kind of entry `openmediavault-sharerootfs` makes, with its own
-UUID) and the shared folder `usbshare` (`/srv/usbshare-smb`, UUID `96ae8043-ef35-46a0-8eba-d43e64a0984f`), and
+UUID) and the shared folder `usbshare` (`/srv/usbshare-net`, UUID `96ae8043-ef35-46a0-8eba-d43e64a0984f`), and
 mounts the devices already plugged in. For the network, once: Services -> SMB/CIFS -> enable, Shares -> a share
 on `usbshare`; NFS -> enable, Shares -> a share on `usbshare`; Apply.
 
@@ -148,7 +148,7 @@ openmediavault runs `apt-get --purge remove`.
 
   Settings and names stay.
 - **`purge`** also:
-  - deletes the settings, the names, the shared folder `usbshare` with its SMB and NFS shares, its mount point of `/`, `/srv/usbshare` and `/srv/usbshare-smb`;
+  - deletes the settings, the names, the shared folder `usbshare` with its SMB and NFS shares, its mount point of `/`, `/srv/usbshare` and `/srv/usbshare-net`;
   - like openmediavault when an NFS share is deleted in the web interface, unmounts its bind at `/export/<name>` and removes the directory and the entry (otherwise systemd would create an empty `/export/usbshare` after a reboot);
   - rewrites the Samba and NFS configuration at once, and fstab if there was an NFS share.
 

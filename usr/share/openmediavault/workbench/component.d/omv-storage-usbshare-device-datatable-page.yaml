@@ -133,7 +133,7 @@ data:
                 prop: connected
         confirmationDialogConfig:
           template: confirmation
-          message: _("Release this device? Its file systems are unmounted and the plugin leaves the device alone while it stays plugged in, for example to add it in File Systems. It is mounted again when it is plugged in again or with Reattach.")
+          message: _("Release this device? Its file systems are unmounted and the plugin leaves the device alone while it stays plugged in, so it can be added in File Systems, wiped, formatted or checked. It is mounted again when it is plugged in again or with Reattach.")
         execute:
           type: request
           request:

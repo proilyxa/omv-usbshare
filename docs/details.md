@@ -110,7 +110,7 @@ Without "Keep folder when unplugged" the folder of an absent device disappears, 
   3. A bridge without ATA pass-through gets `manage_system_start_stop` instead.
 
   SSDs and sticks are left alone. Tested with an HGST disk in a Ugreen enclosure: the bridge ignores SCSI START STOP and executes ATA STANDBY.
-- **Release** unmounts every file system of the disk (all or nothing, like Eject) and leaves the disk plugged in and alone: openmediavault offers it in File Systems then. The mark lasts until the disk is plugged in again (the kernel's `diskseq` changes) or reattached. When openmediavault starts using the disk (File Systems, a USB Backup job), the mark is dropped; when openmediavault lets it go, the plugin mounts it again.
+- **Release** unmounts every file system of the disk (all or nothing, like Eject) and leaves the disk plugged in and alone: openmediavault offers it in File Systems then, and it can be wiped or formatted in Disks or checked (`e2fsck`, `ntfsfix` for an NTFS that only mounts read-only). The mark lasts until the disk is plugged in again (the kernel's `diskseq` changes) or reattached. When openmediavault starts using the disk (File Systems, a USB Backup job), the mark is dropped; when openmediavault lets it go, the plugin mounts it again.
 - **Reattach** is available while the device is still plugged in (for a released disk it just mounts it again).
   - A USB device that carries only this disk is reconnected: this resets the bridge and wakes a spun-down disk, about 5 seconds.
   - In a dock with several disks only the SCSI host is rescanned, so the other disks are not touched; waits up to 90 seconds.

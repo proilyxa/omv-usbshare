@@ -63,8 +63,8 @@ msgstr "Извлечение устройства ..."
 msgid "Release"
 msgstr "Освободить"
 
-msgid "Release this device? Its file systems are unmounted and the plugin leaves the device alone while it stays plugged in, for example to add it in File Systems. It is mounted again when it is plugged in again or with Reattach."
-msgstr "Освободить это устройство? Его файловые системы будут размонтированы, и плагин не будет трогать устройство, пока оно подключено, например чтобы добавить его в «Файловые системы». Оно снова будет смонтировано после переподключения или по кнопке «Подключить снова»."
+msgid "Release this device? Its file systems are unmounted and the plugin leaves the device alone while it stays plugged in, so it can be added in File Systems, wiped, formatted or checked. It is mounted again when it is plugged in again or with Reattach."
+msgstr "Освободить это устройство? Его файловые системы будут размонтированы, и плагин не будет трогать устройство, пока оно подключено: его можно добавить в «Файловые системы», стереть, отформатировать или проверить. Оно снова будет смонтировано после переподключения или по кнопке «Подключить снова»."
 
 msgid "Releasing the device ..."
 msgstr "Освобождение устройства ..."

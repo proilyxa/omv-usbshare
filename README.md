@@ -58,8 +58,9 @@ yourself, or turn on "Restart containers without rslave" in Settings: it then re
 mounted, which cuts off a write in progress in them.
 
 **Eject** before pulling a device out. If a file is still open, Eject refuses. **Release** unmounts a device and
-leaves it plugged in and alone, for example to add it as a permanent file system in File Systems; plugging it in
-again or **Reattach** brings it back.
+leaves it plugged in and alone, to add it in File Systems, wipe or format it in Disks, or check it (`e2fsck`,
+`ntfsfix`); plugging it in again or **Reattach** brings it back. A USB Backup job does not need it: creating the
+job releases the device by itself.
 
 FAT, exFAT, NTFS and ext4 are mounted by default; other file systems with "Other file systems" in Settings.
 

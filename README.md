@@ -77,5 +77,6 @@ More: [how it works, limits and tests](docs/details.md).
 
 ## Build
 
-`dpkg-buildpackage -us -uc -b -d` on Debian 13 or openmediavault 8 with `debhelper`. GitHub Actions builds every
+`dpkg-buildpackage -us -uc -b -d` on Debian 13 or openmediavault 8 with `debhelper`. Release check on a test
+machine: `tests/cycle.sh` (see [details](docs/details.md#test-machine)). GitHub Actions builds every
 push; a tag `v<version>` publishes a release and updates the apt repository.

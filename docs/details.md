@@ -273,5 +273,10 @@ Not tested: rootless Podman, a real card reader (only QEMU emulation).
 
 ## Test machine
 
+`tests/cycle.sh --test-machine [--device-uuid UUID] <package.deb>` (as root, on a test machine only) is the
+release check: it purges the plugin, takes a snapshot, installs the package, checks the SMB and NFS shares, network
+visibility, Eject and Reattach, Release, "Keep folder when unplugged" with a Docker container and a pending setting,
+purges the plugin and compares the snapshots. It prints PASS/FAIL per check and exits 0 when all passed.
+
 `tests/usbplug <vmid> <name> in|out` on the Proxmox host plugs `/var/lib/vz/usbtest/<name>.img` into a VM as a USB
 storage device through the QEMU monitor. The VM needs a controller: `qm set <vmid> --args "-device qemu-xhci,id=xhci0"`.

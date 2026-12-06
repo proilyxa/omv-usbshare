@@ -116,14 +116,26 @@ Storage → USB Share:
 
 ## Установка
 
-Пакет — в [Releases](https://github.com/proilyxa/omv-usbshare/releases). На OMV 8 по SSH от root:
+Через apt-репозиторий: плагин появится в System → Plugins, оттуда же ставится, обновляется и удаляется. На OMV 8
+по SSH от root, один раз:
 
 ```
-wget https://github.com/proilyxa/omv-usbshare/releases/download/v8.0.0-1/openmediavault-usbshare_8.0.0-1_all.deb
-apt install ./openmediavault-usbshare_8.0.0-1_all.deb
+wget -qO /etc/apt/keyrings/omv-usbshare.gpg https://proilyxa.github.io/omv-usbshare/omv-usbshare.gpg
+cat >/etc/apt/sources.list.d/omv-usbshare.sources <<EOF
+Types: deb
+URIs: https://proilyxa.github.io/omv-usbshare
+Suites: stable
+Components: main
+Signed-By: /etc/apt/keyrings/omv-usbshare.gpg
+EOF
+apt-get update
 ```
 
-После установки плагин виден в System → Plugins, там же его можно удалить. Новые версии ставятся так же, вручную.
+Дальше System → Plugins → `openmediavault-usbshare` → Install (или `apt install openmediavault-usbshare`).
+Ключ подписи репозитория: `8DAF 5D8E 3CDD 0FCC 7D01  5A5E 0808 B3F7 4C83 C738` (`apt/omv-usbshare.asc`).
+Убрать репозиторий: удалить оба файла и `apt-get update`.
+
+Без репозитория: `.deb` из [Releases](https://github.com/proilyxa/omv-usbshare/releases), `apt install ./openmediavault-usbshare_<версия>_all.deb`.
 
 Зависит от `jq`, `udev`, `e2fsprogs`, `smartmontools`. `postinst` создает скрытую точку монтирования `/`
 (UUID `647ead17-6293-4d68-bae5-0cc41b1c947c`, такая же запись, как у `openmediavault-sharerootfs`, со своим UUID)
@@ -167,7 +179,8 @@ NFS → включить, Shares → шара на `usbshare`; Apply.
 
 GitHub Actions (`.github/workflows/build.yml`) на каждый push в `main` прогоняет shellcheck, собирает пакет в
 `debian:trixie` и проверяет его lintian. Тег `v<версия из debian/changelog>` (например `v8.0.0-1`) дополнительно
-публикует релиз с `.deb` и `SHA256SUMS`. `lintian` чист (переопределения в
+публикует релиз с `.deb` и `SHA256SUMS` и добавляет пакет в apt-репозиторий: ветка `gh-pages` (GitHub Pages),
+`apt/publish.sh`, подпись ключом из секрета `APT_SIGNING_KEY`. `lintian` чист (переопределения в
 `debian/openmediavault-usbshare.lintian-overrides`: Salt-состояния в `/srv/salt`, поле `Plugin-Section` и
 `systemctl` в скриптах — как у официальных плагинов).
 

@@ -1,0 +1,67 @@
+# Builds the package on every push and pull request; a tag v<version>
+# (e.g. v8.0.0-1, the version in debian/changelog) also publishes it as a
+# GitHub release.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends \
+            debhelper dpkg-dev lintian shellcheck git ca-certificates
+
+      - uses: actions/checkout@v4
+
+      - name: Shellcheck
+        run: |
+          shellcheck -s bash -S warning usr/sbin/omv-usbshare
+          shellcheck -s sh -S warning debian/openmediavault-usbshare.postinst \
+            debian/openmediavault-usbshare.postrm debian/openmediavault-usbshare.prerm
+
+      - name: Version matches the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(dpkg-parsechangelog -S Version)
+          [ "v${version}" = "${GITHUB_REF_NAME}" ] || {
+            echo "tag ${GITHUB_REF_NAME} does not match debian/changelog ${version}" >&2
+            exit 1
+          }
+
+      - name: Build
+        run: |
+          dpkg-buildpackage -us -uc -b -d
+          mkdir -p dist
+          mv ../openmediavault-usbshare_*_all.deb dist/
+          (cd dist && sha256sum *.deb > SHA256SUMS)
+
+      - name: Lintian
+        run: lintian --fail-on error,warning dist/*.deb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openmediavault-usbshare
+          path: dist/
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apt-get install -y -q --no-install-recommends gh
+          git config --global --add safe.directory "$PWD"
+          gh release create "${GITHUB_REF_NAME}" dist/*.deb dist/SHA256SUMS \
+            --title "openmediavault-usbshare ${GITHUB_REF_NAME#v}" \
+            --notes "Install on openmediavault 8: download the .deb, then \`apt install ./openmediavault-usbshare_${GITHUB_REF_NAME#v}_all.deb\`. See README.md."

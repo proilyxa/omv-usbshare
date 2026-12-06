@@ -9,7 +9,9 @@
 # (server, containers). The folder name is pinned to the file system (type,
 # UUID and size) the first time it is seen: usb1, usb2, ... or its label.
 # Folders visible on the network are bound into /srv/usbshare-smb, the shared
-# folder "usbshare"; Samba and NFS are never reconfigured.
+# folder "usbshare". Its SMB and NFS shares are the administrator's; the
+# plugin adds kernel oplocks to the SMB share (samba/25usbshare.sls) and an
+# NFS export with its own fsid for every device (/etc/exports.d).
 #
 # Both roots are immutable: nobody can create a file or a symlink in them,
 # not even root in a container (no CAP_LINUX_IMMUTABLE). This script opens a
@@ -327,15 +329,15 @@ smb_show() {
 # $2 --force: a folder in use (an open file over SMB) goes lazily; without,
 # a folder in use stays and the call fails.
 smb_hide() {
-	local dst="$SMBVIEW/$1" export
+	local dst="$SMBVIEW/$1" expdir
 	# nfsd holds an exported folder: unexport it first, then its copies below
 	# /export go.
 	nfs_sync "$1"
-	while IFS= read -r export; do
-		[ -n "$export" ] && mountpoint -q "$export/$1" || continue
-		umount "$export/$1" 2>/dev/null || {
+	while IFS= read -r expdir; do
+		[ -n "$expdir" ] && mountpoint -q "$expdir/$1" || continue
+		umount "$expdir/$1" 2>/dev/null || {
 			[ "${2:-}" = --force ] || { nfs_sync; return 1; }
-			umount --lazy "$export/$1"
+			umount --lazy "$expdir/$1"
 		}
 	done < <(nfs_export_dirs)
 	if mountpoint -q "$dst"; then
@@ -386,7 +388,7 @@ nfs_fsid() {
 # Rewrite the device exports; $1: a folder name to leave out (about to be
 # hidden or unmounted).
 nfs_sync() {
-	local skip=${1:-} shares mounts new file name key export line client opts
+	local skip=${1:-} shares mounts new file name key expdir line client opts
 	command -v exportfs >/dev/null || return 0
 	new=""
 	if [ "$(omv-confdbadm read conf.service.nfs 2>/dev/null | jq -r '.enable // false')" = true ]; then
@@ -395,17 +397,17 @@ nfs_sync() {
 		mounts=$(omv-confdbadm read conf.system.filesystem.mountpoint 2>/dev/null) || mounts='[]'
 		while IFS= read -r line; do
 			[ -n "$line" ] || continue
-			export=$(jq -r --argjson m "$mounts" '.mntentref as $r | $m[] | select(.uuid == $r) | .dir' <<<"$line")
+			expdir=$(jq -r --argjson m "$mounts" '.mntentref as $r | $m[] | select(.uuid == $r) | .dir' <<<"$line")
 			client=$(jq -r '.client' <<<"$line")
 			# The options of the share, without its own fsid and crossmnt.
 			opts=$(jq -r '[.options, .extraoptions] | map(select(. != null and . != "")) | join(",")' <<<"$line" |
 				tr ',' '\n' | grep -v -E '^(fsid=.*|crossmnt|nohide)$' | paste -sd, -)
-			[ -n "$export" ] && [ -n "$client" ] || continue
+			[ -n "$expdir" ] && [ -n "$client" ] || continue
 			# The bind of openmediavault is a peer of "/": a device folder
 			# bound below it would come back into the network view on top of
 			# the bind there. Private, the copies below /export are only
 			# those made here.
-			mountpoint -q "$export" && mount --make-private "$export"
+			mountpoint -q "$expdir" && mount --make-private "$expdir"
 			for file in "$STATE"/*; do
 				[ -f "$file" ] || continue
 				name=$(sed -n 1p "$file")
@@ -416,11 +418,11 @@ nfs_sync() {
 				[ "$(prop "/dev/${file##*/}" ID_FS_TYPE)" = exfat ] && continue
 				# A device mounted before openmediavault bound the shared folder
 				# below /export is not in that bind yet.
-				if [ -d "$export/$name" ] && ! mountpoint -q "$export/$name"; then
-					mount --bind "$SMBVIEW/$name" "$export/$name" && mount --make-private "$export/$name"
+				if [ -d "$expdir/$name" ] && ! mountpoint -q "$expdir/$name"; then
+					mount --bind "$SMBVIEW/$name" "$expdir/$name" && mount --make-private "$expdir/$name"
 				fi
-				mountpoint -q "$export/$name" || continue
-				new="$new$(nfs_path "$export/$name") $client(fsid=$(nfs_fsid "${key:-$name}")${opts:+,$opts})"$'\n'
+				mountpoint -q "$expdir/$name" || continue
+				new="$new$(nfs_path "$expdir/$name") $client(fsid=$(nfs_fsid "${key:-$name}")${opts:+,$opts})"$'\n'
 			done
 		done <<<"$shares"
 	fi

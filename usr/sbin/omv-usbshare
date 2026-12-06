@@ -32,7 +32,10 @@
 #   cleanup <kname>           unit stop-post: drop what a failed start left
 #   eject <kname>             unmount every file system of the disk, spin a hard
 #                             disk down, detach it
+#   free <kname>              "Release": unmount the disk, leave it plugged in
+#                             and alone until it is plugged in again
 #   reattach <key>            connect an ejected disk that is still plugged in
+#                             (or mount a released one again)
 #   rename <key> <name>       pin another folder name
 #   keep <key> on|off         keep the folder while the device is away
 #   smb <key> on|off          show the folder on the network or hide it
@@ -603,6 +606,10 @@ do_mount() {
 	fi
 	is_usb "$dev" || return 0
 	[ "$(prop "$dev" ID_FS_USAGE)" = filesystem ] || return 0
+	if disk_released "$(disk_of "$kname")"; then
+		log "$kname: released, not mounted (plug it in again or press Reattach)"
+		return 0
+	fi
 	# A card replaced in a reader while the old one (without a partition
 	# table) is still mounted: the media unit unmounts it and reads the
 	# partition table again, then this partition comes back.
@@ -857,19 +864,18 @@ disk_mounted_in_namespaces() {
 	printf '%s' "${out# }"
 }
 
-do_eject() {
-	local kname=$1 disk file part key keys="" usbdev host parts="" done_parts="" p i holders=""
-	state_read "$kname" || { log "$kname: not shared"; return 1; }
-	disk=$S_DISK
-	disk_used_elsewhere "$disk" && return 1
-	usbdev=$(usb_device_of "$disk") || usbdev=""
-	host=$(scsi_host_of "$disk") || host=""
+# Unmount every file system of the disk that this plugin mounted, all or
+# nothing: one in use stops it and the ones already unmounted are mounted
+# again. Then wait until no mount namespace has the disk (containers bound
+# without rslave let go when they are restarted). Sets DISK_KEYS (one key
+# per line). $2: what is done, for the log ("ejected").
+disk_unmount() {
+	local disk=$1 what=$2 file part key parts="" done_parts="" p i holders=""
+	DISK_KEYS=""
 	for file in "$STATE"/*; do
 		[ -f "$file" ] || continue
 		[ "$(sed -n 2p "$file")" = "$disk" ] && parts="$parts ${file##*/}"
 	done
-	# All or nothing: a file system in use stops the eject and the ones
-	# already unmounted are mounted again.
 	for part in $parts; do
 		state_read "$part"
 		key=$S_KEY
@@ -877,18 +883,15 @@ do_eject() {
 			for p in $done_parts; do
 				systemctl restart "$UNIT@$p.service"
 			done
-			log "$disk: not ejected"
+			log "$disk: not $what"
 			return 1
 		fi
 		done_parts="$done_parts $part"
-		[ -n "$key" ] && keys="$keys$key"$'\n'
+		[ -n "$key" ] && DISK_KEYS="$DISK_KEYS$key"$'\n'
 	done
 	for part in $done_parts; do
 		systemctl stop "$UNIT@$part.service"
 	done
-	# Containers bound without rslave still hold their copy of the mount
-	# until the restart they got releases it: the disk is detached only when
-	# no mount namespace has it. Otherwise everything is mounted again.
 	for i in $(seq 30); do
 		holders=$(disk_mounted_in_namespaces "$disk")
 		[ -z "$holders" ] && break
@@ -898,9 +901,20 @@ do_eject() {
 		for p in $done_parts; do
 			systemctl restart "$UNIT@$p.service"
 		done
-		log "$disk: still mounted by $holders after 30 seconds (a container?), not ejected"
+		log "$disk: still mounted by $holders after 30 seconds (a container?), not $what"
 		return 1
 	fi
+	return 0
+}
+
+do_eject() {
+	local kname=$1 disk usbdev host
+	state_read "$kname" || { log "$kname: not shared"; return 1; }
+	disk=$S_DISK
+	disk_used_elsewhere "$disk" && return 1
+	usbdev=$(usb_device_of "$disk") || usbdev=""
+	host=$(scsi_host_of "$disk") || host=""
+	disk_unmount "$disk" ejected || return 1
 	sync
 	spin_down "$disk"
 	if [ -w "/sys/block/$disk/device/delete" ]; then
@@ -910,9 +924,56 @@ do_eject() {
 	# the disk back without pulling it out (a NAS far away).
 	if [ -n "$usbdev" ]; then
 		mkdir -p "$STATE/ejected"
-		printf '%s\n%s\n%s\n%s' "$usbdev" "$(usb_identity "$usbdev")" "$host" "$keys" >"$STATE/ejected/${usbdev##*/}"
+		printf '%s\n%s\n%s\n%s' "$usbdev" "$(usb_identity "$usbdev")" "$host" "$DISK_KEYS" >"$STATE/ejected/${usbdev##*/}"
 	fi
 	log "$disk: ejected"
+}
+
+# --- released disks ------------------------------------------------------------
+# "Release" unmounts a disk and leaves it plugged in and alone, for
+# openmediavault (File Systems) or anything else. It stays released until it
+# is plugged in again or reattached. $STATE/free/<disk>: line 1 the kernel's
+# diskseq of the disk (new on every plug-in and media change), then keys.
+
+# The disk a block device belongs to (itself for a whole-disk file system).
+disk_of() {
+	local disk
+	disk=$(lsblk -no PKNAME "/dev/$1" 2>/dev/null | head -n1)
+	printf '%s' "${disk:-$1}"
+}
+
+# True when the disk is released and still the same plug-in.
+disk_released() {
+	local file="$STATE/free/$1"
+	[ -f "$file" ] || return 1
+	[ "$(head -n1 "$file")" = "$(cat "/sys/block/$1/diskseq" 2>/dev/null)" ] && return 0
+	rm -f "$file"
+	return 1
+}
+
+# The record of a released disk listing this key; without a key every valid
+# record. Records of disks plugged in again are dropped.
+released_record() {
+	local file
+	for file in "$STATE"/free/*; do
+		[ -f "$file" ] || continue
+		disk_released "${file##*/}" || continue
+		[ -z "${1:-}" ] && { printf '%s\n' "$file"; continue; }
+		case $'\n'"$(tail -n +2 "$file")"$'\n' in
+			*$'\n'"$1"$'\n'*) printf '%s' "$file"; return 0 ;;
+		esac
+	done
+	[ -z "${1:-}" ]
+}
+
+do_free() {
+	local kname=$1 disk
+	state_read "$kname" || { log "$kname: not shared"; return 1; }
+	disk=$S_DISK
+	disk_unmount "$disk" released || return 1
+	mkdir -p "$STATE/free"
+	printf '%s\n%s' "$(cat "/sys/block/$disk/diskseq" 2>/dev/null)" "$DISK_KEYS" >"$STATE/free/$disk"
+	log "$disk: released, left alone until it is plugged in again or reattached"
 }
 
 # The ejected-record file listing this key whose USB device is still
@@ -959,8 +1020,22 @@ wait_mounted() {
 #   host, so the other disks are not touched; waits longer.
 # The record stays until the disk is back, so a failed try can be repeated.
 do_reattach() {
-	local key=$1 file path host keys name others
+	local key=$1 file path host keys name others dev
 	name=$(registry_field "$key" name)
+	# A released disk: mount its file systems again.
+	if file=$(released_record "$key"); then
+		keys=$(tail -n +2 "$file")
+		rm -f "$file"
+		for dev in $(lsblk -lnpo NAME "/dev/${file##*/}" 2>/dev/null); do
+			[ "$(prop "$dev" ID_FS_USAGE)" = filesystem ] && systemctl restart "$UNIT@${dev##*/}.service"
+		done
+		if ! wait_mounted 30 "$keys"; then
+			log "${name:-$key}: not mounted after 30 seconds; see 'journalctl -t omv-usbshare'"
+			return 1
+		fi
+		log "${name:-$key}: mounted again"
+		return 0
+	fi
 	file=$(ejected_record "$key") || {
 		log "${name:-$key}: not ejected or pulled out, plug it in"
 		return 1
@@ -1071,7 +1146,10 @@ do_forget() {
 do_list() {
 	local file kname dir dev size used avail ro reattachable
 	registry_init
-	reattachable=$(for file in $(ejected_record); do tail -n +4 "$file"; done | jq -R . | jq -s 'map(select(. != ""))') ||
+	reattachable=$({
+		for file in $(ejected_record); do tail -n +4 "$file"; done
+		for file in $(released_record); do tail -n +2 "$file"; done
+	} | jq -R . | jq -s 'map(select(. != ""))') ||
 		reattachable='[]'
 	{
 		for file in "$STATE"/*; do
@@ -1232,6 +1310,19 @@ do_scan() {
 			systemctl stop "$UNIT@$kname.service"
 		fi
 	done
+	# A released disk that openmediavault uses now (File Systems, USB backup)
+	# is its own: no longer released, so it is not offered for Reattach and
+	# comes back to the plugin when openmediavault lets it go.
+	for file in "$STATE"/free/*; do
+		[ -f "$file" ] || continue
+		for dev in $(lsblk -lnpo NAME "/dev/${file##*/}" 2>/dev/null); do
+			if managed_by_omv "$dev" "$(prop "$dev" ID_FS_UUID)"; then
+				rm -f "$file"
+				log "${file##*/}: used by openmediavault now, no longer released"
+				break
+			fi
+		done
+	done
 	# The network view: binds of the mounted devices visible on the network
 	# (a hidden one in use stays until it is free), no folder of anything
 	# else (left by a crash).
@@ -1289,6 +1380,7 @@ case "${1:-}" in
 	cleanup) do_cleanup "${2:?}" ;;
 	eject) do_eject "${2:?}" ;;
 	reattach) do_reattach "${2:?}" ;;
+	free) do_free "${2:?}" ;;
 	rename) do_rename "${2:?}" "${3:?}" ;;
 	keep) do_keep "${2:?}" "${3:-}" ;;
 	smb) do_smb "${2:?}" "${3:-}" ;;
@@ -1303,7 +1395,7 @@ case "${1:-}" in
 	media-event) do_media_event "${2:?}" ;;
 	restart) do_restart "${2:?}" "${3:?}" "${4:-}" ;;
 	*)
-		echo "usage: omv-usbshare mount|umount|cleanup|eject <kname> | reattach|forget <key> | rename <key> <name> | keep|smb <key> on|off | list | scan | remount | release | containers <dir> gone|back | nfssync | media|media-event <disk> | restart docker|podman <id> [<unit>]" >&2
+		echo "usage: omv-usbshare mount|umount|cleanup|eject|free <kname> | reattach|forget <key> | rename <key> <name> | keep|smb <key> on|off | list | scan | remount | release | containers <dir> gone|back | nfssync | media|media-event <disk> | restart docker|podman <id> [<unit>]" >&2
 		exit 2
 		;;
 esac

@@ -57,7 +57,9 @@ the shared folder `usbshare`) sees a device plugged in later as an empty folder.
 yourself, or turn on "Restart containers without rslave" in Settings: it then restarts them when a device is
 mounted, which cuts off a write in progress in them.
 
-**Eject** before pulling a device out. If a file is still open, Eject refuses.
+**Eject** before pulling a device out. If a file is still open, Eject refuses. **Release** unmounts a device and
+leaves it plugged in and alone, for example to add it as a permanent file system in File Systems; plugging it in
+again or **Reattach** brings it back.
 
 FAT, exFAT, NTFS and ext4 are mounted by default; other file systems with "Other file systems" in Settings.
 
@@ -70,7 +72,6 @@ deleting it brings the device back.
 - Changing permissions recursively on the shared folder `usbshare` also changes files on ext4 devices.
 - macOS: use SMB; unmounting the NFS share on macOS can hang.
 - APFS, LUKS and LVM are not supported.
-- To make a device a permanent file system in File Systems: disable the plugin, add it there, enable the plugin.
 
 More: [how it works, limits and tests](docs/details.md).
 

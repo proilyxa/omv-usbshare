@@ -56,6 +56,20 @@
 	},
 	{
 		"type": "rpc",
+		"id": "rpc.usbshare.free",
+		"params": {
+			"type": "object",
+			"properties": {
+				"kname": {
+					"type": "string",
+					"pattern": "^[a-z0-9]+$",
+					"required": true
+				}
+			}
+		}
+	},
+	{
+		"type": "rpc",
 		"id": "rpc.usbshare.update",
 		"params": {
 			"type": "object",

@@ -122,6 +122,27 @@ data:
             params:
               kname: "{{ _selected[0].kname }}"
       - type: iconButton
+        icon: "mdi:link-variant-off"
+        tooltip: _("Release")
+        enabledConstraints:
+          minSelected: 1
+          maxSelected: 1
+          constraint:
+            - operator: truthy
+              arg0:
+                prop: connected
+        confirmationDialogConfig:
+          template: confirmation
+          message: _("Release this device? Its file systems are unmounted and the plugin leaves the device alone while it stays plugged in, for example to add it in File Systems. It is mounted again when it is plugged in again or with Reattach.")
+        execute:
+          type: request
+          request:
+            service: UsbShare
+            method: free
+            progressMessage: _("Releasing the device ...")
+            params:
+              kname: "{{ _selected[0].kname }}"
+      - type: iconButton
         icon: "mdi:usb-flash-drive"
         tooltip: _("Reattach")
         enabledConstraints:

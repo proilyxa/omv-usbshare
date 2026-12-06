@@ -21,6 +21,7 @@ class OMVRpcServiceUsbShare extends \OMV\Rpc\ServiceAbstract
         $this->registerMethod("setSettings");
         $this->registerMethod("getList");
         $this->registerMethod("eject");
+        $this->registerMethod("free");
         $this->registerMethod("update");
         $this->registerMethod("forget");
         $this->registerMethod("reattach");
@@ -138,6 +139,22 @@ class OMVRpcServiceUsbShare extends \OMV\Rpc\ServiceAbstract
         ]);
         $this->validateMethodParams($params, "rpc.usbshare.eject");
         $this->script([ "eject", $params['kname'] ]);
+    }
+
+    /**
+     * Release a device: unmount all its file systems and leave it plugged in
+     * and alone until it is plugged in again or reattached, e.g. to add it
+     * in File Systems.
+     * @param params The method parameters (\em kname).
+     * @param context The context of the caller.
+     */
+    public function free($params, $context)
+    {
+        $this->validateMethodContext($context, [
+            "role" => OMV_ROLE_ADMINISTRATOR
+        ]);
+        $this->validateMethodParams($params, "rpc.usbshare.free");
+        $this->script([ "free", $params['kname'] ]);
     }
 
     /**

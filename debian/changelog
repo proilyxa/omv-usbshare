@@ -1,3 +1,11 @@
+openmediavault-usbshare (8.1.0-1) stable; urgency=low
+
+  * Release: unmount a device and leave it plugged in and alone, to add it
+    in File Systems, wipe, format or check it; Reattach brings it back.
+  * Russian translation of the web interface.
+
+ -- proilyxa <proilyxa@users.noreply.github.com>  Mon, 07 Dec 2026 00:30:24 +0300
+
 openmediavault-usbshare (8.0.0-1) stable; urgency=low
 
   * Initial release.

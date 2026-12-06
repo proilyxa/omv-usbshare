@@ -1,123 +1,124 @@
 # openmediavault-usbshare
 
-Плагин OMV 8: любая вставленная USB-флешка или USB-диск сразу появляется папкой в одной постоянной
-общей папке `usbshare`, как `usbshare1` на Synology. Имя папки закреплено за флешкой (`usb1`, `usb2`, ...
-или метка): та же флешка всегда получает ту же папку. Флешку можно пробросить в Docker-контейнер, скрыть
-из сети, извлечь (HDD при этом останавливается) и подключить снова без физического доступа.
+An openmediavault 8 plugin: every USB stick or USB disk that is plugged in shows up at once as a folder of one
+permanent shared folder, `usbshare`, like `usbshare1` on a Synology NAS. The folder name is pinned to the device
+(`usb1`, `usb2`, ... or its label): the same stick always gets the same folder. A device can be bound into a
+Docker or Podman container, hidden from the network, ejected (a hard disk spins down) and attached again without
+touching it.
 
-Samba и NFS не перенастраиваются при подключениях: общая папка и ее шары постоянные, меняется только
-содержимое. Именно перенастройку разработчик OMV называл причиной не делать автомонтирование в ядре
-([issue #1913](https://github.com/openmediavault/openmediavault/issues/1913)).
+Plugging and unplugging never reconfigures Samba or NFS: the shared folder and its shares stay, only their content
+changes. Reconfiguring the services on every plug is why the openmediavault developer declined automounting in the
+core ([issue #1913](https://github.com/openmediavault/openmediavault/issues/1913)).
 
-Лицензия GPL-3+. Требует OMV 8.8 или новее.
+License GPL-3+. Requires openmediavault 8.8 or later.
 
-## Как работает
+## How it works
 
 ```
-вставили USB ─ udev (90-openmediavault-usbshare.rules, драйвер usb-storage или uas)
-             └ openmediavault-usbshare@sdb1.service
-                └ omv-usbshare mount sdb1 -> /srv/usbshare/usb1          (сервер, контейнеры)
-                                          -> bind в /srv/usbshare-smb/usb1 (общая папка usbshare: SMB, NFS)
-вынули       ─ юнит останавливается -> размонтирование; ExecStopPost убирает остатки прерванного монтирования
-«Извлечь»    ─ размонтировать все разделы диска (все или ничего), остановить HDD, отключить диск
-«Reattach»   ─ извлеченный, но не вынутый диск: переподключить USB-устройство (или пересканировать SCSI)
-карта        ─ ядро опрашивает кардридер (2 с) ─ udev change ─ openmediavault-usbshare-media@sdb.service
-               └ снять ФС вынутой или замененной карты, перечитать разделы, смонтировать новую
+plugged in  - udev (90-openmediavault-usbshare.rules, driver usb-storage or uas)
+              + openmediavault-usbshare@sdb1.service
+                 + omv-usbshare mount sdb1 -> /srv/usbshare/usb1              (server, containers)
+                                           -> bind to /srv/usbshare-smb/usb1   (shared folder usbshare: SMB, NFS)
+pulled out  - the unit stops -> unmount; ExecStopPost removes what an interrupted mount left
+Eject       - unmount every partition of the disk (all or nothing), spin a hard disk down, detach the disk
+Reattach    - a disk ejected but still plugged in: reconnect the USB device (or rescan its SCSI host)
+card        - the kernel polls the card reader (2 s) - udev change - openmediavault-usbshare-media@sdb.service
+              + unmount the card taken out or replaced, read the partition table again, mount the new card
 ```
 
-- Каталоги:
-  - `/srv/usbshare/<имя>` — все смонтированные тома; это путь для сервера и Docker.
-  - `/srv/usbshare-smb/<имя>` — только тома, видимые в сети; это общая папка `usbshare`.
-- Каждый раздел — своя папка. «Извлечь» на любом разделе отключает весь диск.
-- Монтирование:
-  - всегда `nosuid,nodev,noexec,noatime`;
-  - FAT, exFAT и NTFS (драйвер `ntfs3`) монтируются с владельцем root и группой `users` (gid 100, группа пользователей OMV), права `775`/`664`;
-  - ext4 монтируется как есть, с `errors=remount-ro`; права на файлах остаются свои: если корень флешки принадлежит root с правами 755, по сети в него не записать;
-  - NTFS после небезопасного извлечения и ФС с ошибками монтируются только для чтения (как в Synology: чинить на Windows).
-- Не трогает:
-  - системный раздел EFI;
-  - ФС, которые уже использует OMV: File Systems и задания USB Backup;
-  - уже смонтированные где-то ещё.
-- Имена хранятся в `/var/lib/openmediavault-usbshare/devices.json`.
-  - Ключ — тип ФС, UUID и размер.
-  - Новая ФС получает первый свободный `usbN` или свою метку.
-  - Метки приводятся к UTF-8, имя ограничено 64 символами.
-  - Испорченный реестр сохраняется как `devices.json.broken-*`, это пишется в журнал.
+- Directories:
+  - `/srv/usbshare/<name>`: every mounted volume; the path for the server and containers.
+  - `/srv/usbshare-smb/<name>`: only the volumes visible on the network; this is the shared folder `usbshare`.
+- Every partition gets its own folder. Eject on any partition detaches the whole disk.
+- Mounting:
+  - always `nosuid,nodev,noexec,noatime`;
+  - FAT, exFAT and NTFS (driver `ntfs3`) are owned by root and the group `users` (gid 100, the group of openmediavault users), modes `775`/`664`;
+  - ext4 is mounted as it is, with `errors=remount-ro`; its files keep their own permissions: if the root of the device belongs to root with mode 755, nobody can write to it over the network;
+  - NTFS after an unsafe removal and file systems with errors are mounted read-only (as Synology does: repair them on Windows).
+- Left alone:
+  - the EFI system partition;
+  - file systems openmediavault already uses: File Systems and USB Backup jobs;
+  - file systems mounted somewhere else.
+- Names are kept in `/var/lib/openmediavault-usbshare/devices.json`.
+  - The key is the file system type, UUID and size.
+  - A new file system gets the first free `usbN` or its label.
+  - Labels are converted to UTF-8, a name has at most 64 characters.
+  - A broken registry is kept as `devices.json.broken-*` and logged.
 
-## Безопасность
+## Security
 
-- **Корни неизменяемы.** `/srv/usbshare` и `/srv/usbshare-smb` принадлежат root, права 755, флаг immutable. Создать в них файл, папку или симлинк не может никто, включая root в контейнере: у Docker по умолчанию нет `CAP_LINUX_IMMUTABLE`. Плагин снимает флаг на миг под блокировкой и отказывается работать с чем-либо, что не настоящий каталог root. Подложить симлинк и заставить root смонтировать флешку, например, в `/etc/cron.d` нельзя (проверено). Контейнер с папкой отсутствующей флешки не стартует, а не пишет на системный диск.
-- **Удаление общей папки `usbshare` запрещено.** Удаление «с содержимым» выполнило бы `rm -r` по bind-монтированиям, то есть стёрло бы данные на флешках. Убирается папка удалением плагина.
-- **Редкие ФС только по настройке.** ext2, ext3, btrfs, xfs, f2fs, HFS+, UDF и ISO 9660 монтируются только с «Other file systems»: их драйверы ядра не рассчитаны на специально испорченные образы.
-- **RPC.** Все методы только для администратора, параметры проверяются схемой и экранируются перед shell.
-- **«Извлечь»** отказывает, если диск используется не плагином: чужое монтирование, LVM, md, dm-crypt, swap.
+- **The roots are immutable.** `/srv/usbshare` and `/srv/usbshare-smb` belong to root, mode 755, immutable flag. Nobody can create a file, folder or symlink in them, not even root in a container: Docker has no `CAP_LINUX_IMMUTABLE` by default. The plugin clears the flag for a moment under a lock and refuses anything there that is not a real directory owned by root. Planting a symlink to make root mount a device into, say, `/etc/cron.d` does not work (tested). A container bound to the folder of an absent device does not start instead of writing to the system disk.
+- **Deleting the shared folder `usbshare` is refused.** Deleting it "with content" would run `rm -r` through the bind mounts and erase the data on the devices. Removing the plugin removes the folder.
+- **Rare file systems only on request.** ext2, ext3, btrfs, xfs, f2fs, HFS+, UDF and ISO 9660 are mounted only with "Other file systems": their kernel drivers are not made for crafted images.
+- **RPC.** Every method is for administrators only; parameters are checked against a schema and escaped before they reach a shell.
+- **Eject** refuses a disk that something other than the plugin uses: a foreign mount, LVM, md, dm-crypt, swap.
 
-## Видимость в сети
+## Network visibility
 
-У каждого тома есть галочка «Visible in SMB» (Edit, колонка «SMB»), по умолчанию включена. Скрытого тома нет в
-общей папке совсем, а на сервере (`/srv/usbshare`, Docker) он остаётся.
+Every volume has a "Visible in SMB" checkbox (Edit, column "SMB"), on by default. A hidden volume is not in the
+shared folder at all; on the server (`/srv/usbshare`, containers) it stays.
 
-- **SMB.** Одноимённые папки на других флешках не затрагиваются. Содержимое скрытого тома сразу недоступно и уже подключённым клиентам.
-  - Шара на `usbshare` получает `kernel oplocks = yes` (`/srv/salt/omv/deploy/samba/25usbshare.sls` дописывает его в её секцию `smb.conf`). Тома появляются и исчезают мимо Samba, а по умолчанию Samba 4.24 выдаёт клиентам аренду каталогов (SMB3 directory leases): Windows с ней показывал извлечённую флешку, пока не переподключится. С `kernel oplocks` аренды каталогов нет, а кэш файлов у клиента сбрасывается и при изменениях из контейнеров и по NFS.
-  - Список клиент всё равно обновляет по своему кэшу: Windows до 10 секунд, macOS примерно 30 секунд.
+- **SMB.** Folders with the same name on other devices are not affected. The content of a hidden volume is gone at once, also for clients already connected.
+  - The SMB share of `usbshare` gets `kernel oplocks = yes` (`/srv/salt/omv/deploy/samba/25usbshare.sls` adds it to its section of `smb.conf`). Volumes come and go outside Samba, and by default Samba 4.24 grants SMB3 directory leases: with them Windows kept listing an ejected device until it reconnected. With kernel oplocks there are no directory leases, and a client's file cache is also broken by changes from containers and NFS.
+  - A client still refreshes the listing by its own cache: Windows within 10 seconds, macOS after about 30 seconds.
 - **NFS.**
-  - OMV экспортирует общую папку через bind-монтирование в `/export/<имя>`. Вложенные ФС без собственного `fsid` клиент видит как `Stale file handle`. Поэтому плагин ведёт `/etc/exports.d/openmediavault-usbshare.exports`: по строке на каждый видимый том в каждом NFS-экспорте `usbshare`, с клиентами и опциями этого экспорта и постоянным `fsid`. `/etc/exports` остаётся за OMV. Path-юнит `openmediavault-usbshare-nfs.path` пересобирает файл, когда OMV переписывает `/etc/exports`.
-  - Скрытие, извлечение и подключение видны клиенту сразу.
-  - Bind OMV в `/export/<имя>` плагин делает приватным: иначе копии томов в `/export` через общую группу монтирования возвращались бы в `/srv/usbshare-smb` поверх его bind.
-  - exFAT ядро по NFS не экспортирует: такие тома в NFS не появляются.
-  - FAT, exFAT и NTFS принадлежат root:users, поэтому с `root_squash` клиенту для записи нужен пользователь из группы 100 (или `all_squash,anongid=100` в опциях экспорта).
+  - openmediavault exports a shared folder through a bind mount at `/export/<name>`. Nested file systems without an `fsid` of their own show up on the client as `Stale file handle`. So the plugin maintains `/etc/exports.d/openmediavault-usbshare.exports`: a line for every visible volume in every NFS share of `usbshare`, with the clients and options of that share and a stable `fsid`. `/etc/exports` stays openmediavault's. The path unit `openmediavault-usbshare-nfs.path` rewrites the file whenever openmediavault rewrites `/etc/exports`.
+  - Hiding, ejecting and plugging in are visible to the client at once.
+  - The plugin makes openmediavault's bind at `/export/<name>` private: otherwise the copies of the volumes below `/export` would come back into `/srv/usbshare-smb` on top of its binds through the shared mount group.
+  - The kernel cannot export exFAT over NFS: such volumes do not appear in NFS.
+  - FAT, exFAT and NTFS belong to root:users, so with `root_squash` a client needs a user of group 100 to write (or `all_squash,anongid=100` in the share options).
 
-## Флешка в контейнере (Docker, Podman)
+## A device in a container (Docker, Podman)
 
-Конкретная флешка: в Devices включить у нее «For containers» (Edit) и пробросить ее папку с `rslave`:
+One specific device: in Devices, turn on "For containers" (Edit) and bind its folder with `rslave`:
 
 ```yaml
 volumes:
   - /srv/usbshare/usb1:/data:rslave
 ```
 
-- **Пока флешки нет**, папка остаётся пустой и защищённой (права `000`, immutable).
-- **Флешку вынули:** контейнеры Docker и Podman (rootful), у которых проброшена эта папка, перезапускаются в фоне, иначе они держали бы отключённую ФС.
-- **Вставили:** контейнеры с `rslave` видят её сами, остальные перезапускаются.
+- **While the device is away**, the folder stays empty and protected (mode `000`, immutable).
+- **Pulled out:** Docker and rootful Podman containers binding this folder are restarted in the background; otherwise they would hold the gone file system.
+- **Plugged in:** containers with `rslave` see it by themselves, the others are restarted.
 
-Все флешки сразу: `- /srv/usbshare:/usb:rslave`, внутри `/usb/usb1`, ... Перезапуски не нужны.
+All devices at once: `- /srv/usbshare:/usb:rslave`, inside `/usb/usb1`, ... No restarts needed.
 
-Без «For containers» папка отсутствующей флешки исчезает, и контейнер с ней не стартует (Docker не может
-создать её в неизменяемом корне). Это защищает системный диск.
+Without "For containers" the folder of an absent device disappears, and a container bound to it does not start
+(the engine cannot create it in the immutable root). This protects the system disk.
 
-## «Извлечь» и «Reattach»
+## Eject and Reattach
 
-- **Всё или ничего.** Если какой-то раздел занят (на сервере или по сети), отказ, и уже отключённые разделы монтируются обратно.
-- **HDD останавливается.**
-  1. Плагин сбрасывает кэш и отправляет ATA STANDBY IMMEDIATE (`smartctl -s standby,now`), проверяет режим (`smartctl -n standby`).
-  2. Говорит ядру не слать SYNCHRONIZE CACHE при отключении (`temporary write through`): эта команда будит диск.
-  3. Если мост не понимает ATA, вместо этого включается `manage_system_start_stop`.
+- **All or nothing.** If a partition is in use (on the server or over the network), Eject refuses and the partitions already unmounted are mounted again.
+- **A hard disk spins down.**
+  1. The plugin flushes the cache, sends ATA STANDBY IMMEDIATE (`smartctl -s standby,now`) and checks the power mode (`smartctl -n standby`).
+  2. It tells the kernel not to send SYNCHRONIZE CACHE on detach (`temporary write through`): that command wakes the disk.
+  3. A bridge without ATA pass-through gets `manage_system_start_stop` instead.
 
-  SSD и флешки не трогаются. Проверено на HGST в боксе Ugreen: SCSI START STOP мост игнорирует, ATA STANDBY выполняет.
-- **«Reattach»** доступен, пока устройство вставлено.
-  - Если на USB-устройстве один диск, оно переподключается: это сбрасывает мост и будит усыплённый диск, около 5 секунд.
-  - В док-станции с несколькими дисками пересканируется только SCSI-хост, чтобы не трогать остальные; ожидание до 90 секунд.
-  - Неудачную попытку можно повторить.
+  SSDs and sticks are left alone. Tested with an HGST disk in a Ugreen enclosure: the bridge ignores SCSI START STOP and executes ATA STANDBY.
+- **Reattach** is available while the device is still plugged in.
+  - A USB device that carries only this disk is reconnected: this resets the bridge and wakes a spun-down disk, about 5 seconds.
+  - In a dock with several disks only the SCSI host is rescanned, so the other disks are not touched; waits up to 90 seconds.
+  - A failed attempt can be repeated.
 
-## Интерфейс
+## Web interface
 
-Storage → USB Share:
+Storage -> USB Share:
 
-- **Devices** — подключённые устройства и (с «Show unplugged devices») запомненные.
-  - Колонки: папка, путь (подсказка и копирование), подключено, для контейнеров, SMB, ФС, модель, размер, свободно. В меню колонок ещё устройство, метка, занято, только чтение, когда видели.
-  - Кнопки: «Извлечь», «Reattach», Edit (имя папки, «For containers», «Visible in SMB»), Forget (для отключённых).
-- **Settings**, применяются кнопкой Apply:
-  - «Enabled» — вкл; выключение размонтирует всё;
-  - «Folder names» — номера или метки;
-  - «Other file systems» — выкл;
-  - «Show system partitions» — выкл;
-  - «Show unplugged devices» — выкл, как Synology; извлечённые, но не вынутые видны всегда;
-  - «Read-only» — переключается через `remount`, ничего не размонтируется.
+- **Devices**: devices plugged in and (with "Show unplugged devices") the remembered ones.
+  - Columns: folder, path (tooltip and copy button), connected, for containers, SMB, file system, model, size, free. The column menu adds device, label, used, read-only, last seen.
+  - Buttons: Eject, Reattach, Edit (folder name, "For containers", "Visible in SMB"), Forget (unplugged devices).
+- **Settings**, applied with Apply:
+  - "Enabled": on; turning it off unmounts everything;
+  - "Folder names": numbers or labels;
+  - "Other file systems": off;
+  - "Show system partitions": off;
+  - "Show unplugged devices": off, as on Synology; devices ejected but still plugged in are always shown;
+  - "Read-only": switched with `remount`, nothing is unmounted.
 
-## Установка
+## Installation
 
-Через apt-репозиторий: плагин появится в System → Plugins, оттуда же ставится, обновляется и удаляется. На OMV 8
-по SSH от root, один раз:
+Through the apt repository: the plugin then appears in System -> Plugins, where it is installed, updated and
+removed. On openmediavault 8, over SSH as root, once:
 
 ```
 wget -qO /etc/apt/keyrings/omv-usbshare.gpg https://proilyxa.github.io/omv-usbshare/omv-usbshare.gpg
@@ -131,137 +132,141 @@ EOF
 apt-get update
 ```
 
-Дальше System → Plugins → `openmediavault-usbshare` → Install (или `apt install openmediavault-usbshare`).
-Ключ подписи репозитория: `8DAF 5D8E 3CDD 0FCC 7D01  5A5E 0808 B3F7 4C83 C738` (`apt/omv-usbshare.asc`).
-Убрать репозиторий: удалить оба файла и `apt-get update`.
+Then System -> Plugins -> `openmediavault-usbshare` -> Install (or `apt install openmediavault-usbshare`).
+Repository signing key: `8DAF 5D8E 3CDD 0FCC 7D01  5A5E 0808 B3F7 4C83 C738` (`apt/omv-usbshare.asc`).
+To drop the repository, delete both files and run `apt-get update`.
 
-Без репозитория: `.deb` из [Releases](https://github.com/proilyxa/omv-usbshare/releases), `apt install ./openmediavault-usbshare_<версия>_all.deb`.
+Without the repository: the `.deb` from [Releases](https://github.com/proilyxa/omv-usbshare/releases),
+`apt install ./openmediavault-usbshare_<version>_all.deb`.
 
-Зависит от `jq`, `udev`, `e2fsprogs`, `smartmontools`. `postinst` создает скрытую точку монтирования `/`
-(UUID `647ead17-6293-4d68-bae5-0cc41b1c947c`, такая же запись, как у `openmediavault-sharerootfs`, со своим UUID)
-и общую папку `usbshare` (`/srv/usbshare-smb`, UUID `96ae8043-ef35-46a0-8eba-d43e64a0984f`) и сразу монтирует
-вставленные устройства. Для сети один раз: Services → SMB/CIFS → включить, Shares → шара на `usbshare`;
-NFS → включить, Shares → шара на `usbshare`; Apply.
+Depends on `jq`, `udev`, `e2fsprogs`, `smartmontools`. `postinst` creates a hidden mount point of `/` (UUID
+`647ead17-6293-4d68-bae5-0cc41b1c947c`, the same kind of entry `openmediavault-sharerootfs` makes, with its own
+UUID) and the shared folder `usbshare` (`/srv/usbshare-smb`, UUID `96ae8043-ef35-46a0-8eba-d43e64a0984f`), and
+mounts the devices already plugged in. For the network, once: Services -> SMB/CIFS -> enable, Shares -> a share
+on `usbshare`; NFS -> enable, Shares -> a share on `usbshare`; Apply.
 
-## Удаление
+## Removal
 
-Удаление возвращает систему к состоянию до установки. Кнопка Uninstall в OMV делает `apt-get --purge remove`.
+Removing the plugin returns the system to its state before the installation. The Uninstall button of
+openmediavault runs `apt-get --purge remove`.
 
 - **`remove`:**
-  - предупреждает о контейнерах Docker и Podman с томами в `/srv/usbshare*` (при их старте движок создал бы папку на системном диске);
-  - ждёт фоновых работ плагина;
-  - размонтирует всё, снимает неизменяемость и удаляет пустые папки;
-  - убирает NFS-экспорты томов и path-юнит;
-  - возвращает кардридерам интервал опроса ядра по умолчанию;
-  - пересобирает `smb.conf` без своей секции, если она там есть;
-  - обновляет базу udev;
-  - подключает обратно извлечённые, но не вынутые диски;
-  - убирает плагин из ожидающих Apply, а также ревизии `config.xml.NNNN`, если больше ничего не ожидает. Иначе «Revert» вернул бы конфигурацию плагина.
+  - warns about Docker and Podman containers with volumes below `/srv/usbshare*` (started again, the engine would create the folder on the system disk);
+  - waits for background work of the plugin;
+  - unmounts everything, clears the immutable flags and removes empty folders;
+  - removes the NFS exports of the volumes and the path unit;
+  - gives card readers the kernel's default polling interval back;
+  - rewrites `smb.conf` without its section, if it is there;
+  - refreshes the udev database;
+  - attaches disks again that were ejected but are still plugged in;
+  - takes the plugin off the pending changes, and the revisions `config.xml.NNNN` too when nothing else is pending (otherwise "Revert" would bring the plugin's configuration back).
 
-  Настройки и имена остаются.
-- **`purge`** дополнительно:
-  - удаляет настройки, имена, общую папку `usbshare` вместе с SMB- и NFS-шарами на ней, свою точку монтирования `/`, `/srv/usbshare` и `/srv/usbshare-smb`;
-  - как OMV при удалении NFS-шары в интерфейсе, снимает её bind `/export/<имя>`, удаляет каталог и запись (иначе после перезагрузки systemd создал бы пустой `/export/usbshare`);
-  - сразу пересобирает Samba, NFS и, если была NFS-шара, fstab.
+  Settings and names stay.
+- **`purge`** also:
+  - deletes the settings, the names, the shared folder `usbshare` with its SMB and NFS shares, its mount point of `/`, `/srv/usbshare` and `/srv/usbshare-smb`;
+  - like openmediavault when an NFS share is deleted in the web interface, unmounts its bind at `/export/<name>` and removes the directory and the entry (otherwise systemd would create an empty `/export/usbshare` after a reboot);
+  - rewrites the Samba and NFS configuration at once, and fstab if there was an NFS share.
 
-  Если общую папку использует что-то ещё (FTP, rsync), она остаётся, и выводится предупреждение.
+  If something else uses the shared folder (FTP, rsync), it stays and a warning is printed.
 
-Проверено снимками до установки и после удаления: конфигурация OMV, `smb.conf`, `/etc/fstab`,
-`/etc/exports`, `/etc/exports.d`, ожидающие Apply, монтирования, файлы в `/srv /etc /var/lib /usr ...`,
-атрибуты, юниты, пакеты, навигация интерфейса, интервал опроса USB-дисков. Перед удалением были SMB- и NFS-шары,
-подключённый клиент Windows, кардридер со сменами карт, том «for containers» с контейнером Podman, скрытый том,
-извлечённый HDD и неприменённая настройка. После `purge` система идентична исходной.
+Tested with snapshots before the installation and after the removal: openmediavault configuration, `smb.conf`,
+`/etc/fstab`, `/etc/exports`, `/etc/exports.d`, pending changes, mounts, files in `/srv /etc /var/lib /usr ...`,
+attributes, units, packages, web interface navigation, polling interval of USB disks. Before the removal there were
+SMB and NFS shares, a connected Windows client, a card reader with cards changed, a "for containers" volume with a
+Podman container, a hidden volume, an ejected hard disk and a pending setting. After `purge` the system is identical
+to the one before.
 
-## Сборка
+## Building
 
-На Debian 13 или OMV 8 с `debhelper` и `dpkg-dev`: `dpkg-buildpackage -us -uc -b -d` (`-d`: пакет
-`Architecture: all`, `build-essential` не нужен).
+On Debian 13 or openmediavault 8 with `debhelper` and `dpkg-dev`: `dpkg-buildpackage -us -uc -b -d` (`-d`: the
+package is `Architecture: all`, `build-essential` is not needed).
 
-GitHub Actions (`.github/workflows/build.yml`) на каждый push в `main` прогоняет shellcheck, собирает пакет в
-`debian:trixie` и проверяет его lintian. Тег `v<версия из debian/changelog>` (например `v8.0.0-1`) дополнительно
-публикует релиз с `.deb` и `SHA256SUMS` и добавляет пакет в apt-репозиторий: ветка `gh-pages` (GitHub Pages),
-`apt/publish.sh`, подпись ключом из секрета `APT_SIGNING_KEY`. `lintian` чист (переопределения в
-`debian/openmediavault-usbshare.lintian-overrides`: Salt-состояния в `/srv/salt`, поле `Plugin-Section` и
-`systemctl` в скриптах — как у официальных плагинов).
+GitHub Actions (`.github/workflows/build.yml`) runs shellcheck, builds the package in `debian:trixie` and checks it
+with lintian on every push to `main`. A tag `v<version from debian/changelog>` (e.g. `v8.0.0-1`) also publishes a
+release with the `.deb` and `SHA256SUMS` and adds the package to the apt repository: branch `gh-pages` (GitHub
+Pages), `apt/publish.sh`, signed with the key in the secret `APT_SIGNING_KEY`. `lintian` is clean (overrides in
+`debian/openmediavault-usbshare.lintian-overrides`: Salt states in `/srv/salt`, the `Plugin-Section` field and
+`systemctl` in maintainer scripts, as in the official plugins).
 
-## Ограничения
+## Limitations
 
-- **Только для чтения.** HFS+, UDF и ISO 9660 монтируются только для чтения. APFS, LUKS и LVM не поддерживаются.
-- **File Systems.** Устройство, смонтированное плагином, нельзя одновременно сделать постоянной ФС в File Systems. Порядок: выключить плагин, добавить ФС, включить плагин.
-- **Устройство без UUID** получает временное имя `usb-sdX` и после «Извлечь» не подключается через «Reattach».
-- **Клон флешки** (тот же тип ФС, UUID и размер) займёт её закреплённое имя, если оригинал не вставлен. Так устроен ключ: ФС узнаётся по себе самой, а не по разъёму или серийному номеру устройства, поэтому та же флешка в другом кардридере или боксе получает ту же папку. Если это флешка «for containers», контейнер получит данные клона. Ключ можно подделать. Клон, вставленный вместе с оригиналом, получает временное имя `usbN (2)`.
-- **Реестр** запоминает каждую новую ФС, пока её не «забыли».
-- **Кардридер** опрашивается раз в 2 секунды (как udisks на десктопе). Карта, которую вынули и вставили быстрее, остаётся смонтированной, если это та же ФС.
-- **Гибридные ISO-образы** (iso9660 на диске и на разделе) дают две папки.
-- **Рекурсивная смена прав или ACL** общей папки `usbshare` в OMV («Права доступа», галочка «Рекурсивно») проходит и внутрь флешек: OMV запускает `chown -R` и `setfacl -R`, а они пересекают точки монтирования. Перехватить это без правки самого OMV нельзя, событий у этой операции нет. Меняются только ext4 и другие ФС Linux; у FAT, exFAT и NTFS прав нет.
-- **Флешка, вынутая без «Извлечь» во время записи**, может потерять данные.
-- **Перезапуск контейнеров:** Docker и Podman с правами root; rootless Podman и именованные тома не отслеживаются.
-- **NFS-клиент macOS** (NFSv4): чтение и запись работают, вложенные экспорты томов macOS монтирует сам. Но `umount` этих вложенных точек от обычного пользователя на стенде завис в ядре macOS и потянул за собой `mount` и `df -h`; `umount -f` и `diskutil unmount force` от пользователя тоже зависли, со стороны сервера запросов не было. Для macOS удобнее SMB.
-- **Интерфейс** только на английском.
+- **Read-only.** HFS+, UDF and ISO 9660 are mounted read-only. APFS, LUKS and LVM are not supported.
+- **File Systems.** A device mounted by the plugin cannot be a permanent file system in File Systems at the same time. To make it one: disable the plugin, add the file system, enable the plugin.
+- **A device without a UUID** gets a temporary name `usb-sdX` and cannot be attached again with Reattach after Eject.
+- **A clone of a device** (same file system type, UUID and size) takes its pinned name if the original is not plugged in. That is how the key works: a file system is recognized by itself, not by the port or the serial number of the device, so the same stick in another card reader or enclosure gets the same folder. If it is a "for containers" device, the container gets the clone's data. The key can be forged. A clone plugged in together with the original gets a temporary name `usbN (2)`.
+- **The registry** remembers every new file system until it is forgotten.
+- **Card readers** are polled every 2 seconds (as udisks does on a desktop). A card taken out and put back faster stays mounted if it is the same file system.
+- **Hybrid ISO images** (iso9660 on the disk and on a partition) give two folders.
+- **Recursive permission or ACL changes** on the shared folder `usbshare` in openmediavault (Permissions, "Recursive") also reach into the devices: openmediavault runs `chown -R` and `setfacl -R`, and they cross mount points. This cannot be intercepted without changing openmediavault itself; the operation has no event. Only ext4 and other Linux file systems change; FAT, exFAT and NTFS have no permissions. The comment of the shared folder says so.
+- **A device pulled out without Eject while it is written to** may lose data.
+- **Container restarts:** Docker and rootful Podman; rootless Podman and named volumes are not tracked.
+- **macOS NFS client** (NFSv4): reading and writing work, macOS mounts the nested exports of the volumes by itself. But `umount` of these nested mount points by a regular user hung in the macOS kernel on the test machine and took `mount` and `df -h` with it; `umount -f`, `sudo umount -f` and `diskutil unmount force` hung too, and the server got no requests. On macOS, use SMB.
+- **The web interface** is in English only.
 
-## Проверено (2026-12-06)
+## Tested (2026-12-06)
 
-OMV 8.8.3, Debian 13, ядро 6.12.118, Samba 4.24, Docker 26.1.5, Podman 5.4.2. Стенд — VM Proxmox. Образы дисков
-подключаются к `qemu-xhci` на лету (`tests/usbplug`). Реальные устройства — через проброшенный порт USB 3:
-SSD Apacer (`uas`, ext4) и HDD HGST 1 ТБ в боксе Ugreen (`uas`, GPT: EFI + NTFS).
+openmediavault 8.8.3, Debian 13, kernel 6.12.118, Samba 4.24, Docker 26.1.5, Podman 5.4.2. The test machine is a
+Proxmox VM. Disk images are attached to `qemu-xhci` on the fly (`tests/usbplug`). Real devices through a
+passed-through USB 3 port: an Apacer SSD (`uas`, ext4) and a 1 TB HGST disk in a Ugreen enclosure (`uas`, GPT: EFI +
+NTFS).
 
-- **Подключение и имена:**
-  - FAT32, exFAT, NTFS, ext4, флешка с двумя разделами;
-  - ext3 — только с «Other file systems», после выключения размонтирована;
-  - выдёргивание; восстановление после прерванного монтирования;
-  - перезагрузка;
-  - имена устойчивы при обратном порядке подключения; метки; «Забыть»;
-  - кириллица: 64 символа принимаются, 65 отклоняются.
-- **Кардридер** (QEMU `usb-storage` со сменным носителем):
-  - пустой ридер, затем вставка карты; вынимание; карты с разделом и без таблицы разделов;
-  - быстрая замена одной карты другой в обе стороны (старый кэш страниц не мешает: UUID читается с носителя мимо кэша);
-  - ложное событие (сброс устройства) карту не размонтирует;
-  - замена карты, пока контейнер с её папкой перезапускается;
-  - выдёргивание ридера с картой.
-- **Безопасность:**
-  - контейнер с `/srv/usbshare` на запись не может создать симлинк, папку или файл;
-  - старый симлинк отклонён, монтирования по нему нет;
-  - контейнер с папкой отсутствующей флешки не стартует;
-  - удаление общей папки запрещено;
-  - испорченный реестр сохранён;
-  - ext4 с `errors=remount-ro`.
-- **«Извлечь»:**
-  - отказ при EFI, смонтированном вручную;
-  - откат, когда занят один из двух разделов;
-  - HDD в STANDBY, ядро не будит его при отключении;
-  - «Reattach» HDD за 5 секунд, флешки за 3;
-  - переименование в занятое имя отклоняется до любых изменений.
+- **Plugging in and names:**
+  - FAT32, exFAT, NTFS, ext4, a stick with two partitions;
+  - ext3 only with "Other file systems", unmounted when it is turned off;
+  - pulling out; recovery after an interrupted mount;
+  - reboot;
+  - names stable when plugged in in reverse order; labels; Forget;
+  - Cyrillic: 64 characters accepted, 65 rejected.
+- **Card reader** (QEMU `usb-storage` with removable media):
+  - empty reader, then a card put in; card taken out; cards with a partition table and without;
+  - a card quickly replaced by another, both ways (the page cache does not mislead: the UUID is read from the medium past the cache);
+  - a spurious event (device reset) does not unmount the card;
+  - a card replaced while a container bound to its folder restarts;
+  - the reader pulled out with a card in it.
+- **Security:**
+  - a container with `/srv/usbshare` writable cannot create a symlink, folder or file;
+  - an old symlink is refused, nothing is mounted through it;
+  - a container bound to the folder of an absent device does not start;
+  - deleting the shared folder is refused;
+  - a broken registry is kept;
+  - ext4 with `errors=remount-ro`.
+- **Eject:**
+  - refused with the EFI partition mounted by hand;
+  - rollback when one of two partitions is in use;
+  - the hard disk in STANDBY, the kernel does not wake it on detach;
+  - Reattach of the hard disk in 5 seconds, of a stick in 3;
+  - renaming to a name in use is refused before anything changes.
 - **SMB** (smbclient, macOS, Windows 11 Pro 28000):
-  - Windows: список томов, запись, чтение и удаление файла с кириллицей на NTFS, exFAT, FAT; свободное место у каждого тома своё;
-  - Windows: «Извлечь» при открытом файле отказывает; после закрытия проходит; извлечённый том пропадает из списка, после «Reattach» появляется;
-  - скрытый том остаётся скрытым после переподключения и обновления пакета;
-  - запись;
-  - корень шары недоступен для записи;
-  - скрытие точное: одноимённая папка на другой флешке видна;
-  - скрытие немедленное;
-  - «Read-only»: `NT_STATUS_MEDIA_WRITE_PROTECTED`, монтирования те же.
-- **NFS** (клиент Linux, v4.2 и v3; macOS, v4):
-  - чтение всех ФС, кроме exFAT; запись с macOS на FAT;
-  - скрытие и показ, «Извлечь» и «Reattach» при смонтированном экспорте — изменения видны сразу.
-- **Docker и Podman:**
-  - «for containers»: при выдёргивании контейнеры перезапущены, при вставке `rslave` подхватил сам, без `rslave` перезапущен;
-  - Docker: перезагрузка с `unless-stopped`;
-  - предупреждение при удалении (Docker и Podman).
-- **Интерфейс в браузере:**
-  - таблица, подсказки, копирование пути;
-  - Edit, «Извлечь», «Reattach» с ожиданием;
+  - Windows: listing, writing, reading and deleting a file with a Cyrillic name on NTFS, exFAT, FAT; every volume shows its own free space;
+  - Windows: Eject refuses while a file is open and succeeds after it is closed; an ejected volume disappears from the listing and comes back after Reattach;
+  - a hidden volume stays hidden after it is plugged in again and after a package upgrade;
+  - writing;
+  - the root of the share is not writable;
+  - hiding is exact: a folder with the same name on another device stays visible;
+  - hiding is immediate;
+  - "Read-only": `NT_STATUS_MEDIA_WRITE_PROTECTED`, same mounts.
+- **NFS** (Linux client, v4.2 and v3; macOS, v4):
+  - reading every file system except exFAT; writing from macOS to FAT;
+  - hiding and showing, Eject and Reattach while the export is mounted: changes are visible at once.
+- **Docker and Podman:**
+  - "for containers": containers restarted when the device is pulled out; on plugging in `rslave` picked it up by itself, without `rslave` the container was restarted;
+  - Docker: reboot with `unless-stopped`;
+  - warning on removal (Docker and Podman).
+- **Web interface in a browser:**
+  - table, tooltips, copying the path;
+  - Edit, Eject, Reattach with waiting;
   - Settings, Apply;
-  - консоль без ошибок.
-  - галочки «Other file systems» и «SMB» (проверил пользователь, 2026-12-06).
-- **Пакет:**
-  - чистая установка, в том числе сразу после `purge`;
-  - `remove` и повторная установка; обновление поверх установленного;
-  - `purge` — снимки совпадают;
-  - lintian чист.
+  - no errors in the console;
+  - the "Other file systems" and "SMB" checkboxes.
+- **Package:**
+  - clean installation, also right after `purge`;
+  - `remove` and installing again; upgrading in place;
+  - `purge`: snapshots identical;
+  - lintian clean.
 
-Не проверено: rootless Podman, работа на основном NAS, настоящий кардридер (только эмуляция QEMU).
+Not tested: rootless Podman, a real card reader (only QEMU emulation).
 
-## Тестовый стенд
+## Test machine
 
-`tests/usbplug <vmid> <name> in|out` — на хосте Proxmox вставляет `/var/lib/vz/usbtest/<name>.img` в VM как
-USB-накопитель через монитор QEMU. VM нужен контроллер: `qm set <vmid> --args "-device qemu-xhci,id=xhci0"`.
+`tests/usbplug <vmid> <name> in|out` on the Proxmox host plugs `/var/lib/vz/usbtest/<name>.img` into a VM as a USB
+storage device through the QEMU monitor. The VM needs a controller: `qm set <vmid> --args "-device qemu-xhci,id=xhci0"`.

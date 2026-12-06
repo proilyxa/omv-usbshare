@@ -1,0 +1,46 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64 arm64 armhf
+Codename: stable
+Components: main
+Date: Sun, 06 Dec 2026 11:41:51 +0000
+Description: openmediavault-usbshare
+Label: omv-usbshare
+Origin: omv-usbshare
+Suite: stable
+MD5Sum:
+ 10093d601254167a0ed9deadf8af8489             1372 main/binary-amd64/Packages
+ b75f6a935eb50346751192e68417ec88              838 main/binary-amd64/Packages.gz
+ 10093d601254167a0ed9deadf8af8489             1372 main/binary-arm64/Packages
+ b75f6a935eb50346751192e68417ec88              838 main/binary-arm64/Packages.gz
+ 10093d601254167a0ed9deadf8af8489             1372 main/binary-armhf/Packages
+ b75f6a935eb50346751192e68417ec88              838 main/binary-armhf/Packages.gz
+SHA1:
+ 77c0b5d0eda0e0a3988ab7888f9ed4e4ebc5dd08             1372 main/binary-amd64/Packages
+ 5f7b546639cf37c5ca35d82143b5ac6858f0ccd9              838 main/binary-amd64/Packages.gz
+ 77c0b5d0eda0e0a3988ab7888f9ed4e4ebc5dd08             1372 main/binary-arm64/Packages
+ 5f7b546639cf37c5ca35d82143b5ac6858f0ccd9              838 main/binary-arm64/Packages.gz
+ 77c0b5d0eda0e0a3988ab7888f9ed4e4ebc5dd08             1372 main/binary-armhf/Packages
+ 5f7b546639cf37c5ca35d82143b5ac6858f0ccd9              838 main/binary-armhf/Packages.gz
+SHA256:
+ e393bc3188fb3acd67f2d43d73e6d1afef04cc7e37704157818f630e70ea75e0             1372 main/binary-amd64/Packages
+ bd1b20a7e727ee68c87135521e04a0c3bc55d8916d407ff0a34f3a8e9169407a              838 main/binary-amd64/Packages.gz
+ e393bc3188fb3acd67f2d43d73e6d1afef04cc7e37704157818f630e70ea75e0             1372 main/binary-arm64/Packages
+ bd1b20a7e727ee68c87135521e04a0c3bc55d8916d407ff0a34f3a8e9169407a              838 main/binary-arm64/Packages.gz
+ e393bc3188fb3acd67f2d43d73e6d1afef04cc7e37704157818f630e70ea75e0             1372 main/binary-armhf/Packages
+ bd1b20a7e727ee68c87135521e04a0c3bc55d8916d407ff0a34f3a8e9169407a              838 main/binary-armhf/Packages.gz
+SHA512:
+ ad0767c90a62018c50e9b5e3bdd98522c0d5cdea5ae222be97cbb744d793e61c9a5473b33665dc040f599104c387fb0fa04c8752a0b3a60b39e886fb89b590f1             1372 main/binary-amd64/Packages
+ 347ab1e2e8f99339330b51d8e77f50b1b6667c24b67cb012711829375a44cbe9ae529380dbaf80037d507679af7aa95210d9f8f50918350b4b6219170212f6b0              838 main/binary-amd64/Packages.gz
+ ad0767c90a62018c50e9b5e3bdd98522c0d5cdea5ae222be97cbb744d793e61c9a5473b33665dc040f599104c387fb0fa04c8752a0b3a60b39e886fb89b590f1             1372 main/binary-arm64/Packages
+ 347ab1e2e8f99339330b51d8e77f50b1b6667c24b67cb012711829375a44cbe9ae529380dbaf80037d507679af7aa95210d9f8f50918350b4b6219170212f6b0              838 main/binary-arm64/Packages.gz
+ ad0767c90a62018c50e9b5e3bdd98522c0d5cdea5ae222be97cbb744d793e61c9a5473b33665dc040f599104c387fb0fa04c8752a0b3a60b39e886fb89b590f1             1372 main/binary-armhf/Packages
+ 347ab1e2e8f99339330b51d8e77f50b1b6667c24b67cb012711829375a44cbe9ae529380dbaf80037d507679af7aa95210d9f8f50918350b4b6219170212f6b0              838 main/binary-armhf/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYKAB0WIQSNr12OPN0PzH0BWl4ICLP3TIPHOAUCaxVJ/wAKCRAICLP3TIPH
+OLEpAP9dKMydkJ94DCtS2VdmrTN/ired6rTAEJ5iOwezpT6QQQEAiJDGv8NMUJ1L
+qAxw0pLkMsIH3SJPDeQZcHvUmxkDPQM=
+=7zaj
+-----END PGP SIGNATURE-----

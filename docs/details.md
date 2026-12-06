@@ -39,7 +39,7 @@ card        - the kernel polls the card reader (2 s) - udev change - openmediava
   - NTFS after an unsafe removal and file systems with errors are mounted read-only (as Synology does: repair them on Windows).
 - Left alone:
   - the EFI system partition;
-  - file systems openmediavault already uses: File Systems and USB Backup jobs;
+  - file systems openmediavault already uses: File Systems and USB Backup jobs (a job's device is left to the job, which mounts it itself; creating or deleting a job or a file system runs `scan`, which releases or takes back the device);
   - file systems mounted somewhere else.
 - Names are kept in `/var/lib/openmediavault-usbshare/devices.json`.
   - The key is the file system type, UUID and size.
@@ -84,6 +84,16 @@ volumes:
 - **Plugged in:** containers with `rslave` see it by themselves, the others are restarted.
 
 All devices at once: `- /srv/usbshare:/usb:rslave`, inside `/usb/usb1`, ... No restarts needed.
+
+A container that binds all of `/srv/usbshare` or `/srv/usbshare-net` without `rslave` (Docker's default; the
+File Browser plugin binds its shared folder this way) sees a device mounted after it started as an empty folder.
+Such containers are restarted when a device is mounted, and when a kept folder's device goes away. Several devices
+at once (boot, a dock) restart a container once. A container run by a systemd unit (Podman quadlet, File Browser)
+is restarted through the unit: `podman restart` would stop it for good. Binds of `/srv` or `/` are left alone
+(monitoring containers bind them).
+
+Eject waits up to 30 seconds until no mount namespace has a file system of the disk (containers being restarted
+release it); if something still holds it, nothing is detached, everything is mounted again and the holder is named.
 
 Without "Keep folder when unplugged" the folder of an absent device disappears, and a container bound to it does not start
 (the engine cannot create it in the immutable root). This protects the system disk.
@@ -176,7 +186,7 @@ Pages), `apt/publish.sh`, signed with the key in the secret `APT_SIGNING_KEY`. `
 ## Limitations
 
 - **Read-only.** HFS+, UDF and ISO 9660 are mounted read-only. APFS, LUKS and LVM are not supported.
-- **File Systems.** A device mounted by the plugin cannot be a permanent file system in File Systems at the same time. To make it one: disable the plugin, add the file system, enable the plugin.
+- **File Systems** does not offer a device the plugin has mounted. To make one a permanent file system: disable the plugin, add it in File Systems, enable the plugin; the plugin then leaves it alone.
 - **A device without a UUID** gets a temporary name `usb-sdX` and cannot be attached again with Reattach after Eject.
 - **A clone of a device** (same file system type, UUID and size) takes its pinned name if the original is not plugged in. That is how the key works: a file system is recognized by itself, not by the port or the serial number of the device, so the same stick in another card reader or enclosure gets the same folder. If its folder is kept for a container, the container gets the clone's data. The key can be forged. A clone plugged in together with the original gets a temporary name `usbN (2)`.
 - **The registry** remembers every new file system until it is forgotten.
@@ -233,10 +243,14 @@ NTFS).
 - **NFS** (Linux client, v4.2 and v3; macOS, v4):
   - reading every file system except exFAT; writing from macOS to FAT;
   - hiding and showing, Eject and Reattach while the export is mounted: changes are visible at once.
+- **File Browser plugin** (openmediavault-filebrowser 8.0.10, Podman quadlet) on the shared folder `usbshare`: a device plugged in or reattached appears after the plugin restarts its unit; an ejected device disappears; Eject of a kept folder waits for the restart.
+- **USB Backup plugin** (openmediavault-usbbackup 8.0.3): creating a job releases the device at once; plugged in again, the job mounts it, copies and unmounts it while the plugin skips it; deleting the job brings the device back.
 - **Docker and Podman:**
   - "Keep folder when unplugged": containers restarted when the device is pulled out; on plugging in `rslave` picked it up by itself, without `rslave` the container was restarted;
   - Docker: reboot with `unless-stopped`;
-  - warning on removal (Docker and Podman).
+  - warning on removal (Docker and Podman);
+  - containers binding `/srv/usbshare` and `/srv/usbshare-net` without `rslave`: restarted once when a device is mounted, then they see it;
+  - Eject waits for them (14 s), and rolls back when a process keeps its own copy of the mount (`unshare -m`).
 - **Web interface in a browser:**
   - table, tooltips, copying the path;
   - Edit, Eject, Reattach with waiting;

@@ -36,8 +36,36 @@ class UsbShare extends \OMV\Engine\Module\ServiceAbstract implements \OMV\Engine
         }
     }
 
+    /**
+     * A USB backup job or a file system of openmediavault created, changed
+     * or deleted: the plugin lets go of a device that openmediavault uses
+     * now, and takes one back that it no longer uses. In the background, the
+     * configuration is not applied yet.
+     */
+    final public function onManagedDevicesChanged($type, $path, $object, ...$args)
+    {
+        $cmd = new \OMV\System\Process("systemd-run", [
+            "--no-block", "--quiet", "--collect", "--on-active=5",
+            "--setenv=OMV_USBSHARE_UNIT=1",
+            "--unit=omv-usbshare-scan-" . getmypid() . "-" . mt_rand(),
+            "/usr/sbin/omv-usbshare", "scan"
+        ]);
+        $cmd->setQuiet(true);
+        $cmd->execute();
+    }
+
     public function bindListeners(\OMV\Engine\Notify\Dispatcher $dispatcher)
     {
+        $dispatcher->addListener(
+            OMV_NOTIFY_CREATE | OMV_NOTIFY_MODIFY | OMV_NOTIFY_DELETE,
+            "org.openmediavault.conf.service.usbbackup.job",
+            [ $this, "onManagedDevicesChanged" ]
+        );
+        $dispatcher->addListener(
+            OMV_NOTIFY_CREATE | OMV_NOTIFY_MODIFY | OMV_NOTIFY_DELETE,
+            "org.openmediavault.conf.system.filesystem.mountpoint",
+            [ $this, "onManagedDevicesChanged" ]
+        );
         $dispatcher->addListener(
             OMV_NOTIFY_MODIFY,
             "org.openmediavault.conf.service.usbshare",

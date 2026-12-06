@@ -50,11 +50,15 @@ volumes:
 ```
 
 While the device is away the folder stays empty and read-only, so nothing is written to the system disk.
-Containers without `rslave` are restarted when the device comes and goes.
+Containers without `rslave` are restarted when the device comes and goes; so are containers that bind all of
+`/srv/usbshare` or `/srv/usbshare-net` without `rslave` (the File Browser plugin on the shared folder `usbshare`).
 
 **Eject** before pulling a device out. If a file is still open, Eject refuses.
 
 FAT, exFAT, NTFS and ext4 are mounted by default; other file systems with "Other file systems" in Settings.
+
+**USB Backup.** A device used by a USB Backup job is left to that job. Creating the job releases the device,
+deleting it brings the device back.
 
 ## Limitations
 
@@ -62,6 +66,7 @@ FAT, exFAT, NTFS and ext4 are mounted by default; other file systems with "Other
 - Changing permissions recursively on the shared folder `usbshare` also changes files on ext4 devices.
 - macOS: use SMB; unmounting the NFS share on macOS can hang.
 - APFS, LUKS and LVM are not supported.
+- To make a device a permanent file system in File Systems: disable the plugin, add it there, enable the plugin.
 
 More: [how it works, limits and tests](docs/details.md).
 

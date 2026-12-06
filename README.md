@@ -38,7 +38,7 @@ Storage -> USB Share -> Devices lists what is plugged in. Each device is mounted
 **Network.** Create an SMB and/or NFS share on the shared folder `usbshare` once (Services -> SMB/CIFS or NFS ->
 Shares). Devices then come and go inside it. To hide a device, uncheck "Visible in SMB" in Edit.
 
-**Containers.** In Edit, turn on "For containers" and bind the folder with `rslave`:
+**Containers.** In Edit, turn on "Keep folder when unplugged" and bind the folder with `rslave`:
 
 ```yaml
 volumes:

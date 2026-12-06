@@ -37,7 +37,7 @@ data:
         minWidth: 110
         sortable: true
         cellTemplateName: checkIcon
-      - name: _("Containers")
+      - name: _("Keep folder")
         prop: keep
         flexGrow: 1
         minWidth: 110
@@ -167,8 +167,8 @@ data:
                   maxLength: 64
               - type: checkbox
                 name: keep
-                label: _("For containers")
-                hint: _("Keep the folder while the device is away, empty and write-protected, so nothing lands on the system disk. Bind exactly this device into a container with the volume /srv/usbshare/FOLDER:/data:rslave (compose). Containers that bind the folder are restarted when the device goes away.")
+                label: _("Keep folder when unplugged")
+                hint: _("For devices used by Docker or Podman containers. While the device is away its folder stays, empty and write-protected, so the path is valid and nothing is written to the system disk. Bind it with /srv/usbshare/FOLDER:/data:rslave. Containers that bind the folder are restarted when the device goes away, and when it comes back if they do not use rslave.")
                 value: "{{ _selected[0].keep }}"
               - type: checkbox
                 name: smb

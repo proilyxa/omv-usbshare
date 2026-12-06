@@ -72,7 +72,7 @@ shared folder at all; on the server (`/srv/usbshare`, containers) it stays.
 
 ## A device in a container (Docker, Podman)
 
-One specific device: in Devices, turn on "For containers" (Edit) and bind its folder with `rslave`:
+One specific device: in Devices, turn on "Keep folder when unplugged" (Edit) and bind its folder with `rslave`:
 
 ```yaml
 volumes:
@@ -85,7 +85,7 @@ volumes:
 
 All devices at once: `- /srv/usbshare:/usb:rslave`, inside `/usb/usb1`, ... No restarts needed.
 
-Without "For containers" the folder of an absent device disappears, and a container bound to it does not start
+Without "Keep folder when unplugged" the folder of an absent device disappears, and a container bound to it does not start
 (the engine cannot create it in the immutable root). This protects the system disk.
 
 ## Eject and Reattach
@@ -107,8 +107,8 @@ Without "For containers" the folder of an absent device disappears, and a contai
 Storage -> USB Share:
 
 - **Devices**: devices plugged in and (with "Show unplugged devices") the remembered ones.
-  - Columns: folder, path (tooltip and copy button), connected, for containers, SMB, file system, model, size, free. The column menu adds device, label, used, read-only, last seen.
-  - Buttons: Eject, Reattach, Edit (folder name, "For containers", "Visible in SMB"), Forget (unplugged devices).
+  - Columns: folder, path (tooltip and copy button), connected, keep folder, SMB, file system, model, size, free. The column menu adds device, label, used, read-only, last seen.
+  - Buttons: Eject, Reattach, Edit (folder name, "Keep folder when unplugged", "Visible in SMB"), Forget (unplugged devices).
 - **Settings**, applied with Apply:
   - "Enabled": on; turning it off unmounts everything;
   - "Folder names": numbers or labels;
@@ -152,7 +152,7 @@ openmediavault runs `apt-get --purge remove`.
 Tested with snapshots before the installation and after the removal: openmediavault configuration, `smb.conf`,
 `/etc/fstab`, `/etc/exports`, `/etc/exports.d`, pending changes, mounts, files in `/srv /etc /var/lib /usr ...`,
 attributes, units, packages, web interface navigation, polling interval of USB disks. Before the removal there were
-SMB and NFS shares, a connected Windows client, a card reader with cards changed, a "for containers" volume with a
+SMB and NFS shares, a connected Windows client, a card reader with cards changed, a volume with "Keep folder when unplugged" and a
 Podman container, a hidden volume, an ejected hard disk and a pending setting. After `purge` the system is identical
 to the one before.
 
@@ -173,7 +173,7 @@ Pages), `apt/publish.sh`, signed with the key in the secret `APT_SIGNING_KEY`. `
 - **Read-only.** HFS+, UDF and ISO 9660 are mounted read-only. APFS, LUKS and LVM are not supported.
 - **File Systems.** A device mounted by the plugin cannot be a permanent file system in File Systems at the same time. To make it one: disable the plugin, add the file system, enable the plugin.
 - **A device without a UUID** gets a temporary name `usb-sdX` and cannot be attached again with Reattach after Eject.
-- **A clone of a device** (same file system type, UUID and size) takes its pinned name if the original is not plugged in. That is how the key works: a file system is recognized by itself, not by the port or the serial number of the device, so the same stick in another card reader or enclosure gets the same folder. If it is a "for containers" device, the container gets the clone's data. The key can be forged. A clone plugged in together with the original gets a temporary name `usbN (2)`.
+- **A clone of a device** (same file system type, UUID and size) takes its pinned name if the original is not plugged in. That is how the key works: a file system is recognized by itself, not by the port or the serial number of the device, so the same stick in another card reader or enclosure gets the same folder. If its folder is kept for a container, the container gets the clone's data. The key can be forged. A clone plugged in together with the original gets a temporary name `usbN (2)`.
 - **The registry** remembers every new file system until it is forgotten.
 - **Card readers** are polled every 2 seconds (as udisks does on a desktop). A card taken out and put back faster stays mounted if it is the same file system.
 - **Hybrid ISO images** (iso9660 on the disk and on a partition) give two folders.
@@ -229,7 +229,7 @@ NTFS).
   - reading every file system except exFAT; writing from macOS to FAT;
   - hiding and showing, Eject and Reattach while the export is mounted: changes are visible at once.
 - **Docker and Podman:**
-  - "for containers": containers restarted when the device is pulled out; on plugging in `rslave` picked it up by itself, without `rslave` the container was restarted;
+  - "Keep folder when unplugged": containers restarted when the device is pulled out; on plugging in `rslave` picked it up by itself, without `rslave` the container was restarted;
   - Docker: reboot with `unless-stopped`;
   - warning on removal (Docker and Podman).
 - **Web interface in a browser:**

@@ -1,0 +1,1072 @@
+#!/bin/bash
+#
+# omv-usbshare - show USB storage devices in one permanent shared folder.
+#
+# This file is part of openmediavault-usbshare.
+# License: GPL-3+ (see /usr/share/doc/openmediavault-usbshare/copyright).
+#
+# Every USB file system is mounted in its own folder below /srv/usbshare
+# (server, containers). The folder name is pinned to the file system (type,
+# UUID and size) the first time it is seen: usb1, usb2, ... or its label.
+# Folders visible on the network are bound into /srv/usbshare-smb, the shared
+# folder "usbshare"; Samba and NFS are never reconfigured.
+#
+# Both roots are immutable: nobody can create a file or a symlink in them,
+# not even root in a container (no CAP_LINUX_IMMUTABLE). This script opens a
+# root for a moment, under a lock, to create or remove a device folder, and
+# refuses anything in them that is not a real directory owned by root.
+#
+# A kept folder ("for containers") stays as an empty directory that nobody can
+# write to (mode 000, immutable) while its device is away, so a container can
+# bind exactly this device: -v /srv/usbshare/usb1:/data:rslave. When the
+# device goes away, containers binding the folder are restarted (they would
+# hold the gone file system); when it comes back, it appears in them by mount
+# propagation, containers without rslave/rshared are restarted.
+#
+# Commands (the unit, udev and the web UI call them; all need root):
+#   mount <kname>             unit start: mount a USB file system
+#   umount <kname> [--force]  unit stop: unmount it (removed device: --force)
+#   cleanup <kname>           unit stop-post: drop what a failed start left
+#   eject <kname>             unmount every file system of the disk, spin a hard
+#                             disk down, detach it
+#   reattach <key>            connect an ejected disk that is still plugged in
+#   rename <key> <name>       pin another folder name
+#   keep <key> on|off         keep the folder while the device is away
+#   smb <key> on|off          show the folder on the network or hide it
+#   forget <key>              drop a pinned name (device not plugged in)
+#   list                      JSON array for the web UI
+#   scan                      mount USB devices already plugged in, repair
+#   remount                   apply the read-only setting to mounted devices
+#   release                   unmount everything
+#   containers <dir> gone|back  restart the containers binding a folder
+#   nfssync                   rewrite the NFS exports of the devices
+#
+set -u -o pipefail
+export LC_ALL=C.UTF-8
+
+CONF=/etc/openmediavault/usbshare.conf
+BASE=/srv/usbshare
+SMBVIEW=/srv/usbshare-smb
+STATE=/run/openmediavault-usbshare
+LIB=/var/lib/openmediavault-usbshare
+REGISTRY=$LIB/devices.json
+UNIT=openmediavault-usbshare
+SHAREDFOLDER_UUID=96ae8043-ef35-46a0-8eba-d43e64a0984f
+NFSEXPORTS=/etc/exports.d/openmediavault-usbshare.exports
+ENABLE=0
+READONLY=0
+NAMING=number
+SYSTEMPARTS=0
+OTHERFS=0
+# shellcheck source=/dev/null
+[ -r "$CONF" ] && . "$CONF"
+
+log() {
+	logger -t omv-usbshare -- "$*"
+	# In the share unit stderr goes to the journal too: print only when
+	# called by a person or the web UI (the RPC shows it as the error).
+	[ -z "${OMV_USBSHARE_UNIT:-}" ] && echo "$*" >&2
+	return 0
+}
+
+prop() {
+	udevadm info --query=property --name="$1" 2>/dev/null | sed -n "s/^$2=//p" | head -n1
+}
+
+# A USB storage device: by its driver. A USB-SATA bridge with UAS (most
+# external SSDs and disks) reports ID_BUS=ata, not usb.
+is_usb() {
+	case $(prop "$1" ID_USB_DRIVER) in
+		usb-storage | uas) return 0 ;;
+	esac
+	[ "$(prop "$1" ID_BUS)" = usb ]
+}
+
+# A folder name: valid UTF-8 without '/', '\', control characters, leading
+# dots or blanks and trailing blanks, at most 64 characters (not bytes).
+sanitize() {
+	local s
+	s=$(printf '%s' "$1" | iconv -f UTF-8 -t UTF-8 -c 2>/dev/null | tr -d '\000-\037/\\')
+	s=$(sed 's/^[. ]*//' <<<"$s")
+	s=${s:0:64}
+	sed 's/[ ]*$//' <<<"$s"
+}
+
+# A file system mounted only with "other file systems" enabled.
+is_other_fs() {
+	case $(prop "$1" ID_FS_TYPE) in
+		ext2 | ext3 | btrfs | xfs | f2fs | hfsplus | iso9660 | udf) return 0 ;;
+	esac
+	return 1
+}
+
+is_system_partition() {
+	case $(prop "$1" ID_PART_ENTRY_TYPE) in
+		c12a7328-f81f-11d2-ba4b-00a0c93ec93b | 0xef) return 0 ;;
+	esac
+	return 1
+}
+
+# Run "$@" holding a lock: "registry" (pinned names) or "fs" (the roots).
+locked() {
+	local lock=$1
+	shift
+	mkdir -p "$LIB"
+	(
+		flock 9
+		"$@"
+	) 9>"$LIB/.$lock.lock"
+}
+
+# --- the immutable roots -------------------------------------------------------
+
+root_ensure() {
+	local root=$1
+	if [ -L "$root" ] || { [ -e "$root" ] && [ ! -d "$root" ]; }; then
+		log "$root is not a directory, refusing"
+		return 1
+	fi
+	if [ ! -d "$root" ]; then
+		mkdir -m 0755 "$root" || return 1
+	fi
+	if [ "$(stat -c %u:%g:%a "$root")" != 0:0:755 ]; then
+		chattr -i "$root" 2>/dev/null
+		chown root:root "$root" && chmod 0755 "$root" || return 1
+	fi
+	chattr +i "$root" 2>/dev/null || log "$root: the file system does not support the immutable flag"
+	return 0
+}
+
+# A device folder $1/$2: a real directory owned by root, created if missing.
+# Never a symlink: the roots are immutable, so nothing can plant one, and
+# one left from before is refused.
+folder_make_unlocked() {
+	local root=$1 dir=$1/$2 rc
+	if [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -d "$dir" ]; }; then
+		log "$dir is not a directory (a symlink?), refusing"
+		return 1
+	fi
+	if [ ! -d "$dir" ]; then
+		root_ensure "$root" || return 1
+		chattr -i "$root" 2>/dev/null
+		mkdir -m 0755 "$dir"
+		rc=$?
+		chattr +i "$root" 2>/dev/null
+		[ $rc = 0 ] || return 1
+	fi
+	if [ "$(stat -c %u "$dir")" != 0 ]; then
+		log "$dir is not owned by root, refusing"
+		return 1
+	fi
+	return 0
+}
+
+folder_make() {
+	locked fs folder_make_unlocked "$@"
+}
+
+# Remove $1/$2 if it is an empty, unmounted directory (or a stale symlink).
+folder_remove_unlocked() {
+	local root=$1 dir=$1/$2
+	if [ -L "$dir" ]; then
+		chattr -i "$root" 2>/dev/null
+		rm -f "$dir"
+		chattr +i "$root" 2>/dev/null
+		return 0
+	fi
+	[ -d "$dir" ] || return 0
+	mountpoint -q "$dir" && return 0
+	chattr -i "$dir" 2>/dev/null
+	chattr -i "$root" 2>/dev/null
+	rmdir "$dir" 2>/dev/null
+	chattr +i "$root" 2>/dev/null
+	return 0
+}
+
+folder_remove() {
+	locked fs folder_remove_unlocked "$@"
+}
+
+# --- registry of pinned names ----------------------------------------------
+
+registry_init() {
+	mkdir -p "$LIB"
+	if [ ! -s "$REGISTRY" ]; then
+		echo '[]' >"$REGISTRY"
+	elif ! jq -e 'type == "array"' "$REGISTRY" >/dev/null 2>&1; then
+		# Never start over silently: the old names would go to new devices.
+		mv "$REGISTRY" "$REGISTRY.broken-$(date +%Y%m%d%H%M%S)"
+		echo '[]' >"$REGISTRY"
+		log "$REGISTRY was not valid JSON, kept as $REGISTRY.broken-*, pinned names start over"
+	fi
+}
+
+# Replace the registry with stdin, only if it is a JSON array.
+registry_write() {
+	local tmp
+	tmp=$(mktemp "$LIB/.devices.XXXXXX") || return 1
+	if cat >"$tmp" && jq -e 'type == "array"' "$tmp" >/dev/null 2>&1; then
+		mv "$tmp" "$REGISTRY"
+	else
+		rm -f "$tmp"
+		log "the registry was not changed (write failed)"
+		return 1
+	fi
+}
+
+name_taken() {
+	jq -e --arg n "$1" 'any(.[]; .name == $n)' "$REGISTRY" >/dev/null
+}
+
+# Print the pinned name of a file system; pin a new one the first time.
+registry_assign() {
+	local key=$1 fstype=$2 uuid=$3 size=$4 label=$5 model=$6 now name base i
+	registry_init
+	now=$(date -Iseconds)
+	name=$(jq -r --arg k "$key" '.[] | select(.key == $k) | .name' "$REGISTRY") || return 1
+	if [ -z "$name" ]; then
+		base=$(sanitize "$label")
+		if [ "$NAMING" = label ] && [ -n "$base" ]; then
+			name=$base
+			i=2
+			while name_taken "$name"; do
+				name="$base ($i)"
+				i=$((i + 1))
+			done
+		else
+			i=1
+			while name_taken "usb$i"; do
+				i=$((i + 1))
+			done
+			name="usb$i"
+		fi
+		jq --arg k "$key" --arg n "$name" --arg t "$fstype" --arg u "$uuid" --argjson s "$size" \
+			--arg l "$label" --arg m "$model" --arg now "$now" \
+			'. + [{key: $k, name: $n, fstype: $t, uuid: $u, size: $s, label: $l, model: $m,
+			       firstseen: $now, lastseen: $now}]' "$REGISTRY" | registry_write || return 1
+	else
+		jq --arg k "$key" --arg l "$label" --arg m "$model" --arg now "$now" \
+			'map(if .key == $k then .label = $l | .model = $m | .lastseen = $now else . end)' \
+			"$REGISTRY" | registry_write || return 1
+	fi
+	printf '%s' "$name"
+}
+
+registry_rename() {
+	local key=$1 name=$2
+	registry_init
+	jq -e --arg k "$key" 'any(.[]; .key == $k)' "$REGISTRY" >/dev/null || {
+		log "$key: unknown device"
+		return 1
+	}
+	if jq -e --arg k "$key" --arg n "$name" 'any(.[]; .name == $n and .key != $k)' "$REGISTRY" >/dev/null; then
+		log "the name '$name' is pinned to another device"
+		return 1
+	fi
+	jq --arg k "$key" --arg n "$name" 'map(if .key == $k then .name = $n else . end)' "$REGISTRY" | registry_write
+}
+
+registry_forget() {
+	registry_init
+	jq --arg k "$1" 'map(select(.key != $k))' "$REGISTRY" | registry_write
+}
+
+registry_set() {
+	registry_init
+	jq --arg k "$1" --arg f "$2" --argjson v "$3" 'map(if .key == $k then .[$f] = $v else . end)' "$REGISTRY" | registry_write
+}
+
+registry_field() {
+	registry_init
+	jq -r --arg k "$1" --arg f "$2" '.[] | select(.key == $k) | .[$f] // empty' "$REGISTRY"
+}
+
+# --- state of mounted file systems -------------------------------------------
+# $STATE/<kname>: line 1 folder name, 2 disk, 3 key (empty without a UUID).
+
+state_read() {
+	local file="$STATE/$1"
+	S_NAME="" S_DISK="" S_KEY=""
+	[ -f "$file" ] || return 1
+	{ read -r S_NAME; read -r S_DISK; read -r S_KEY; } <"$file"
+	return 0
+}
+
+# The kernel name of the mounted file system with this key, if any.
+connected_kname() {
+	local file k
+	for file in "$STATE"/*; do
+		[ -f "$file" ] || continue
+		k=$(sed -n 3p "$file")
+		[ "$k" = "$1" ] && { printf '%s' "${file##*/}"; return 0; }
+	done
+	return 1
+}
+
+# --- network view (shared folder "usbshare") --------------------------------
+
+smb_visible() {
+	[ -z "$1" ] && return 0
+	[ "$(registry_field "$1" smb)" != false ]
+}
+
+smb_show() {
+	local src="$BASE/$1" dst="$SMBVIEW/$1"
+	mountpoint -q "$src" || return 0
+	if ! mountpoint -q "$dst"; then
+		folder_make "$SMBVIEW" "$1" || return 1
+		mount --bind "$src" "$dst" && mount --make-private "$dst" || return 1
+	fi
+	nfs_sync
+}
+
+# $2 --force: a folder in use (an open file over SMB) goes lazily; without,
+# a folder in use stays and the call fails.
+smb_hide() {
+	local dst="$SMBVIEW/$1" export
+	# nfsd holds an exported folder: unexport it first, then its copies below
+	# /export go.
+	nfs_sync "$1"
+	while IFS= read -r export; do
+		[ -n "$export" ] && mountpoint -q "$export/$1" || continue
+		umount "$export/$1" 2>/dev/null || {
+			[ "${2:-}" = --force ] || { nfs_sync; return 1; }
+			umount --lazy "$export/$1"
+		}
+	done < <(nfs_export_dirs)
+	if mountpoint -q "$dst"; then
+		if ! umount "$dst" 2>/dev/null; then
+			if [ "${2:-}" != --force ]; then
+				nfs_sync
+				return 1
+			fi
+			umount --lazy "$dst"
+		fi
+	fi
+	folder_remove "$SMBVIEW" "$1"
+	return 0
+}
+
+# --- NFS ---------------------------------------------------------------------
+# openmediavault exports a shared folder through a bind mount below /export
+# and does not give the file systems mounted inside it an export of their
+# own: an NFS client gets "Stale file handle" there. For every NFS share of
+# the shared folder "usbshare" each visible device gets its own line in
+# $NFSEXPORTS (clients and options of that share, a stable fsid derived from
+# the device); /etc/exports is left to openmediavault. A path unit runs
+# "nfssync" again whenever openmediavault rewrites /etc/exports.
+
+# The directories below /export where openmediavault binds the shared folder
+# "usbshare" for its NFS shares, one per line.
+nfs_export_dirs() {
+	local mounts
+	mounts=$(omv-confdbadm read conf.system.filesystem.mountpoint 2>/dev/null) || return 0
+	omv-confdbadm read conf.service.nfs.share 2>/dev/null |
+		jq -r --arg sf "$SHAREDFOLDER_UUID" --argjson m "$mounts" \
+			'.[] | select(.sharedfolderref == $sf) | .mntentref as $r | $m[] | select(.uuid == $r) | .dir' 2>/dev/null
+	return 0
+}
+
+# The export path, octal-escaped as exports(5) wants it.
+nfs_path() {
+	printf '%s' "$1" | sed 's/\\/\\134/g; s/ /\\040/g; s/"/\\042/g; s/#/\\043/g'
+}
+
+# A stable UUID for the fsid of a device: from its key (or folder name).
+nfs_fsid() {
+	local h
+	h=$(printf '%s' "$1" | md5sum | cut -c1-32)
+	printf '%s-%s-%s-%s-%s' "${h:0:8}" "${h:8:4}" "${h:12:4}" "${h:16:4}" "${h:20:12}"
+}
+
+# Rewrite the device exports; $1: a folder name to leave out (about to be
+# hidden or unmounted).
+nfs_sync() {
+	local skip=${1:-} shares mounts new file name key export line client opts
+	command -v exportfs >/dev/null || return 0
+	new=""
+	if [ "$(omv-confdbadm read conf.service.nfs 2>/dev/null | jq -r '.enable // false')" = true ]; then
+		shares=$(omv-confdbadm read conf.service.nfs.share 2>/dev/null |
+			jq -c --arg sf "$SHAREDFOLDER_UUID" '.[] | select(.sharedfolderref == $sf)' 2>/dev/null) || shares=""
+		mounts=$(omv-confdbadm read conf.system.filesystem.mountpoint 2>/dev/null) || mounts='[]'
+		while IFS= read -r line; do
+			[ -n "$line" ] || continue
+			export=$(jq -r --argjson m "$mounts" '.mntentref as $r | $m[] | select(.uuid == $r) | .dir' <<<"$line")
+			client=$(jq -r '.client' <<<"$line")
+			# The options of the share, without its own fsid and crossmnt.
+			opts=$(jq -r '[.options, .extraoptions] | map(select(. != null and . != "")) | join(",")' <<<"$line" |
+				tr ',' '\n' | grep -v -E '^(fsid=.*|crossmnt|nohide)$' | paste -sd, -)
+			[ -n "$export" ] && [ -n "$client" ] || continue
+			for file in "$STATE"/*; do
+				[ -f "$file" ] || continue
+				name=$(sed -n 1p "$file")
+				key=$(sed -n 3p "$file")
+				[ "$name" = "$skip" ] && continue
+				mountpoint -q "$SMBVIEW/$name" || continue
+				# A device mounted before openmediavault bound the shared folder
+				# below /export is not in that bind yet.
+				if [ -d "$export/$name" ] && ! mountpoint -q "$export/$name"; then
+					mount --bind "$SMBVIEW/$name" "$export/$name" && mount --make-private "$export/$name"
+				fi
+				mountpoint -q "$export/$name" || continue
+				new="$new$(nfs_path "$export/$name") $client(fsid=$(nfs_fsid "${key:-$name}")${opts:+,$opts})"$'\n'
+			done
+		done <<<"$shares"
+	fi
+	if [ -z "$new" ]; then
+		[ -e "$NFSEXPORTS" ] || return 0
+		rm -f "$NFSEXPORTS"
+	else
+		new="# openmediavault-usbshare: NFS exports of the USB devices, do not edit"$'\n'"$new"
+		[ -f "$NFSEXPORTS" ] && [ "$(cat "$NFSEXPORTS")"$'\n' = "$new" ] && return 0
+		mkdir -p "${NFSEXPORTS%/*}"
+		printf '%s' "$new" >"$NFSEXPORTS.tmp" && mv "$NFSEXPORTS.tmp" "$NFSEXPORTS"
+	fi
+	exportfs -ra 2>/dev/null
+	exportfs -f 2>/dev/null
+	return 0
+}
+
+do_smb() {
+	local key=$1 value name
+	case ${2:-} in
+		on) value=true ;;
+		off) value=false ;;
+		*) log "smb: on or off"; return 1 ;;
+	esac
+	name=$(registry_field "$key" name)
+	[ -n "$name" ] || { log "$key: unknown device"; return 1; }
+	locked registry registry_set "$key" smb "$value" || return 1
+	if [ "$value" = true ]; then smb_show "$name"; else smb_hide "$name" --force; fi
+	log "$name: visible on the network: $2"
+}
+
+# --- kept folders ------------------------------------------------------------
+
+# An empty kept folder: nobody can list or write it, not even root (the
+# immutable flag), so nothing lands on the system disk while the device is
+# away. Mounting on it still works.
+slot_lock() {
+	local dir="$BASE/$1"
+	mountpoint -q "$dir" && return 0
+	folder_make "$BASE" "$1" || return 1
+	chmod 0000 "$dir"
+	chattr +i "$dir" 2>/dev/null || log "$dir: the file system does not support the immutable flag"
+}
+
+# --- containers ----------------------------------------------------------------
+
+# In the background, so plugging and unplugging never wait for Docker. The
+# unit name lets the package removal wait for it.
+containers_refresh() {
+	command -v docker >/dev/null || return 0
+	systemd-run --no-block --quiet --collect --unit="omv-usbshare-refresh-$$-$RANDOM" \
+		/usr/sbin/omv-usbshare containers "$1" "$2" >/dev/null 2>&1 || true
+}
+
+# Restart running Docker containers that bind the folder (or a path below it).
+#   $1 folder, $2 "gone": all of them; "back": those without rslave/rshared.
+do_containers() {
+	local dir=$1 event=$2 ids id
+	command -v docker >/dev/null || return 0
+	ids=$(timeout 10 docker ps -q 2>/dev/null) || return 0
+	[ -n "$ids" ] || return 0
+	# shellcheck disable=SC2086
+	ids=$(timeout 10 docker inspect --format '{{.Id}}{{range .Mounts}}{{"\t"}}{{.Type}}|{{.Source}}|{{.Propagation}}{{end}}' $ids 2>/dev/null |
+		awk -F'\t' -v dir="$dir" -v event="$event" '{
+			for (i = 2; i <= NF; i++) {
+				split($i, m, "|")
+				if (m[1] != "bind") continue
+				if (m[2] != dir && index(m[2], dir "/") != 1) continue
+				if (event == "back" && m[3] ~ /^r?(slave|shared)$/) continue
+				print substr($1, 1, 12); break
+			}
+		}') || true
+	[ -n "$ids" ] || return 0
+	log "$dir: restarting containers $(echo "$ids" | tr '\n' ' ')"
+	# One job per container: they restart in parallel.
+	for id in $ids; do
+		case $id in *[!0-9a-f]*) continue ;; esac
+		systemd-run --no-block --quiet --collect --unit="omv-usbshare-restart-$id-$$" docker restart "$id" || true
+	done
+}
+
+# --- mounting ----------------------------------------------------------------
+
+# True when openmediavault itself uses the file system: a mount point in its
+# database (a permanent USB disk) or a USB backup job (the usbbackup plugin
+# mounts that device on its own).
+managed_by_omv() {
+	local dev=$1 uuid=$2 file
+	if [ -n "$uuid" ] && omv-confdbadm read conf.system.filesystem.mountpoint 2>/dev/null |
+		jq -e --arg u "$uuid" 'any(.[]; .fsname | contains($u))' >/dev/null; then
+		return 0
+	fi
+	for file in $(omv-confdbadm read conf.service.usbbackup.job 2>/dev/null | jq -r '.[].devicefile' 2>/dev/null); do
+		[ "$(readlink -f "$file")" = "$(readlink -f "$dev")" ] && return 0
+	done
+	return 1
+}
+
+# True when a state file describes a mount that still exists.
+state_valid() {
+	state_read "$1" || return 1
+	[ -n "$S_NAME" ] || return 1
+	findmnt --noheadings --source "/dev/$1" --mountpoint "$BASE/$S_NAME" >/dev/null 2>&1
+}
+
+do_mount() {
+	local kname=$1 dev=/dev/$1 type uuid label model size key="" opts fstype name dir disk i
+	[ "$ENABLE" = 1 ] || return 0
+	[ -b "$dev" ] || return 0
+	if [ -e "$STATE/$kname" ]; then
+		state_valid "$kname" && return 0
+		# Left by a device pulled out while it was mounted.
+		do_cleanup "$kname"
+	fi
+	is_usb "$dev" || return 0
+	[ "$(prop "$dev" ID_FS_USAGE)" = filesystem ] || return 0
+	# The EFI system partition of a GPT disk (macOS and Windows make one),
+	# unless system partitions are shown.
+	if [ "$SYSTEMPARTS" != 1 ] && is_system_partition "$dev"; then
+		log "$kname: EFI system partition, skipped"
+		return 0
+	fi
+	type=$(prop "$dev" ID_FS_TYPE)
+	uuid=$(prop "$dev" ID_FS_UUID)
+	if findmnt --source "$dev" >/dev/null 2>&1; then
+		log "$kname: already mounted elsewhere, skipped"
+		return 0
+	fi
+	if managed_by_omv "$dev" "$uuid"; then
+		log "$kname: used by openmediavault (file system or USB backup job), skipped"
+		return 0
+	fi
+
+	opts="nosuid,nodev,noexec,noatime"
+	fstype=$type
+	# File systems without owners: every file belongs to root and the group
+	# "users" (gid 100, the group of openmediavault users), writable by it.
+	# Only FAT, exFAT, NTFS and ext4 by default: the kernel drivers of the
+	# others are not meant for crafted images; "other file systems" enables
+	# them. ext*: an error makes the file system read-only, whatever the
+	# superblock asks for (it could ask for a kernel panic).
+	case $type in
+		vfat) opts="$opts,uid=0,gid=100,fmask=0113,dmask=0002,utf8,shortname=mixed,flush" ;;
+		exfat) opts="$opts,uid=0,gid=100,fmask=0113,dmask=0002" ;;
+		ntfs) fstype=ntfs3; opts="$opts,uid=0,gid=100,fmask=0113,dmask=0002,windows_names" ;;
+		ext4) opts="$opts,errors=remount-ro" ;;
+		ext2 | ext3 | btrfs | xfs | f2fs | hfsplus | iso9660 | udf)
+			# The same list as is_other_fs.
+			if [ "$OTHERFS" != 1 ]; then
+				log "$kname: file system '$type' is mounted only with 'other file systems' enabled, skipped"
+				return 0
+			fi
+			case $type in
+				ext2 | ext3) opts="$opts,errors=remount-ro" ;;
+				hfsplus | iso9660 | udf) opts="$opts,ro" ;;
+			esac
+			;;
+		*)
+			log "$kname: file system '$type' is not supported, skipped"
+			return 0
+			;;
+	esac
+	[ "$READONLY" = 1 ] && opts="$opts,ro"
+
+	label=$(blkid -o value -s LABEL "$dev" 2>/dev/null)
+	model=$(prop "$dev" ID_MODEL)
+	size=$(blockdev --getsize64 "$dev" 2>/dev/null) || size=0
+	case $size in '' | *[!0-9]*) size=0 ;; esac
+	mkdir -p "$STATE"
+	locked fs root_ensure "$BASE" || return 1
+	if [ -n "$uuid" ]; then
+		# Type, UUID and size: a FAT "UUID" is a short volume serial number.
+		key="$type:$uuid:$size"
+		name=$(locked registry registry_assign "$key" "$type" "$uuid" "$size" "$label" "$model")
+	else
+		name=$(sanitize "usb-$kname")
+	fi
+	if [ -z "$name" ]; then
+		log "$kname: no folder name (the registry could not be read or written), not mounted"
+		return 1
+	fi
+	dir="$BASE/$name"
+	if mountpoint -q "$dir"; then
+		# Two sticks with the same key (a cloned image): the second one gets
+		# a temporary name.
+		i=2
+		while [ -e "$BASE/$name ($i)" ]; do i=$((i + 1)); done
+		dir="$BASE/$name ($i)"
+		log "$kname: '$name' is in use by an identical file system, using '$dir'"
+	fi
+	folder_make "$BASE" "${dir##*/}" || return 1
+	if ! mount -t "$fstype" -o "$opts" "$dev" "$dir" 2>/dev/null; then
+		# A file system marked dirty (NTFS after an unclean removal) or with
+		# errors still mounts read-only.
+		if mount -t "$fstype" -o "$opts,ro" "$dev" "$dir"; then
+			log "$kname: mounted read-only, the file system needs a check"
+		else
+			[ -n "$key" ] && [ "$(registry_field "$key" keep)" = true ] || folder_remove "$BASE" "${dir##*/}"
+			log "$kname: mount failed"
+			return 1
+		fi
+	fi
+	disk=$(lsblk -no PKNAME "$dev" 2>/dev/null | head -n1)
+	printf '%s\n%s\n%s\n' "${dir##*/}" "${disk:-$kname}" "$key" >"$STATE/$kname"
+	log "$kname: $type '$label' mounted at $dir"
+	smb_visible "$key" && smb_show "${dir##*/}"
+	[ -n "$key" ] && [ "$(registry_field "$key" keep)" = true ] && containers_refresh "$dir" back
+	return 0
+}
+
+# Unmount a shared file system. Without --force nothing changes when it is
+# in use (over the network or on the server).
+do_umount() {
+	local kname=$1 force=${2:-} dir
+	state_read "$kname" || return 0
+	dir="$BASE/$S_NAME"
+	if ! smb_hide "$S_NAME" "$force"; then
+		log "${S_NAME}: in use over the network, not unmounted"
+		return 1
+	fi
+	if mountpoint -q "$dir"; then
+		sync --file-system "$dir" 2>/dev/null
+		if ! umount "$dir" 2>/dev/null; then
+			if [ "$force" != --force ]; then
+				smb_visible "$S_KEY" && smb_show "$S_NAME"
+				log "${S_NAME}: in use on the server, not unmounted"
+				return 1
+			fi
+			umount --lazy "$dir"
+		fi
+	fi
+	rm -f "$STATE/$kname"
+	log "$kname: unmounted from $dir"
+	if [ -n "$S_KEY" ] && [ "$(registry_field "$S_KEY" keep)" = true ] && [ "$(registry_field "$S_KEY" name)" = "$S_NAME" ]; then
+		slot_lock "$S_NAME"
+		containers_refresh "$dir" gone
+	else
+		folder_remove "$BASE" "$S_NAME"
+	fi
+	return 0
+}
+
+# After the unit stopped (also after a failed or interrupted start): nothing
+# of this file system may stay behind.
+do_cleanup() {
+	[ -f "$STATE/$1" ] || return 0
+	do_umount "$1" --force
+}
+
+# The sysfs directory of the USB device a disk is on (e.g. .../usb2/2-1).
+usb_device_of() {
+	local p
+	p=$(readlink -f "/sys/block/$1/device") || return 1
+	while [ "$p" != /sys ] && [ "$p" != / ]; do
+		if [ -e "$p/idVendor" ] && [ ! -e "$p/bInterfaceClass" ]; then
+			printf '%s' "$p"
+			return 0
+		fi
+		p=${p%/*}
+	done
+	return 1
+}
+
+# The SCSI host of a disk (e.g. host7).
+scsi_host_of() {
+	local p
+	p=$(readlink -f "/sys/block/$1/device") || return 1
+	[[ $p =~ /(host[0-9]+)/ ]] && printf '%s' "${BASH_REMATCH[1]}"
+}
+
+# vendor:product:serial of a USB device directory.
+usb_identity() {
+	printf '%s:%s:%s' "$(cat "$1/idVendor" 2>/dev/null)" "$(cat "$1/idProduct" 2>/dev/null)" \
+		"$(cat "$1/serial" 2>/dev/null)"
+}
+
+# Spin a hard disk down before it is detached (an SSD or stick is left
+# alone). The drive cache is flushed first and ATA STANDBY IMMEDIATE writes
+# it anyway. Detaching makes the kernel send SYNCHRONIZE CACHE, which wakes
+# the disk: with the cache flushed, the kernel is told the cache is write
+# through ("temporary": nothing is sent to the disk) and skips it. A bridge
+# without ATA pass-through: the kernel stops the disk itself after its
+# flush (START STOP UNIT).
+spin_down() {
+	local disk=$1 dev=/dev/$1 sd rc
+	[ "$(cat "/sys/block/$disk/queue/rotational" 2>/dev/null)" = 1 ] || return 0
+	sync "$dev" 2>/dev/null
+	if smartctl -s standby,now "$dev" >/dev/null 2>&1; then
+		for sd in "/sys/block/$disk/device/scsi_disk/"*; do
+			echo "temporary write through" >"$sd/cache_type" 2>/dev/null
+		done
+		smartctl -n standby -i "$dev" >/dev/null 2>&1
+		rc=$?
+		if [ $rc = 2 ]; then log "$disk: spun down (standby)"; else log "$disk: standby sent, the disk did not confirm it"; fi
+	else
+		for sd in "/sys/block/$disk/device/scsi_disk/"*; do
+			echo 1 >"$sd/manage_system_start_stop" 2>/dev/null
+		done
+		log "$disk: no ATA standby through the bridge, the kernel stops the disk when it is detached"
+	fi
+	return 0
+}
+
+# Something other than this plugin uses the disk: a mount outside its
+# folders (OMV, usbbackup, by hand), a holder (LVM, md, dm-crypt) or swap.
+disk_used_elsewhere() {
+	local disk=$1 src target part exports
+	exports=$(nfs_export_dirs)
+	while read -r src target; do
+		case $src in
+			/dev/"$disk" | /dev/"$disk"[0-9]* | /dev/"$disk"p[0-9]*)
+				target=$(printf '%b' "$target")
+				case $target in
+					"$BASE"/* | "$SMBVIEW"/*) ;;
+					*)
+						# Its NFS copy below /export is ours too.
+						if ! grep -qxF "${target%/*}" <<<"$exports"; then
+							log "$disk: $src is mounted at $target (not by USB share), not ejected"
+							return 0
+						fi
+						;;
+				esac
+				;;
+		esac
+	done < <(findmnt --raw --noheadings --output SOURCE,TARGET)
+	for part in "/sys/block/$disk" "/sys/block/$disk/$disk"*; do
+		[ -d "$part/holders" ] || continue
+		if [ -n "$(ls -A "$part/holders" 2>/dev/null)" ]; then
+			log "$disk: ${part##*/} is in use ($(ls "$part/holders" | tr '\n' ' ')), not ejected"
+			return 0
+		fi
+	done
+	if grep -qE "^/dev/$disk(p?[0-9]+)?[[:space:]]" /proc/swaps 2>/dev/null; then
+		log "$disk: used as swap, not ejected"
+		return 0
+	fi
+	return 1
+}
+
+do_eject() {
+	local kname=$1 disk file part key keys="" usbdev host parts="" done_parts="" p
+	state_read "$kname" || { log "$kname: not shared"; return 1; }
+	disk=$S_DISK
+	disk_used_elsewhere "$disk" && return 1
+	usbdev=$(usb_device_of "$disk") || usbdev=""
+	host=$(scsi_host_of "$disk") || host=""
+	for file in "$STATE"/*; do
+		[ -f "$file" ] || continue
+		[ "$(sed -n 2p "$file")" = "$disk" ] && parts="$parts ${file##*/}"
+	done
+	# All or nothing: a file system in use stops the eject and the ones
+	# already unmounted are mounted again.
+	for part in $parts; do
+		state_read "$part"
+		key=$S_KEY
+		if ! do_umount "$part"; then
+			for p in $done_parts; do
+				systemctl restart "$UNIT@$p.service"
+			done
+			log "$disk: not ejected"
+			return 1
+		fi
+		done_parts="$done_parts $part"
+		[ -n "$key" ] && keys="$keys$key"$'\n'
+	done
+	for part in $done_parts; do
+		systemctl stop "$UNIT@$part.service"
+	done
+	sync
+	spin_down "$disk"
+	if [ -w "/sys/block/$disk/device/delete" ]; then
+		echo 1 >"/sys/block/$disk/device/delete"
+	fi
+	# Remember the USB device: while it stays plugged in, "reattach" brings
+	# the disk back without pulling it out (a NAS far away).
+	if [ -n "$usbdev" ]; then
+		mkdir -p "$STATE/ejected"
+		printf '%s\n%s\n%s\n%s' "$usbdev" "$(usb_identity "$usbdev")" "$host" "$keys" >"$STATE/ejected/${usbdev##*/}"
+	fi
+	log "$disk: ejected"
+}
+
+# The ejected-record file listing this key whose USB device is still
+# plugged in (same vendor, product and serial); stale records are dropped.
+# Without a key: every valid record. Record: usb path, identity, SCSI host,
+# keys.
+ejected_record() {
+	local file path identity
+	for file in "$STATE"/ejected/*; do
+		[ -f "$file" ] || continue
+		{ read -r path; read -r identity; } <"$file"
+		if [ ! -e "$path/authorized" ] || [ "$(usb_identity "$path")" != "$identity" ]; then
+			rm -f "$file"
+			continue
+		fi
+		[ -z "${1:-}" ] && { printf '%s\n' "$file"; continue; }
+		# Not "tail | grep -q": with pipefail an early exit of grep fails.
+		case $'\n'"$(tail -n +4 "$file")"$'\n' in
+			*$'\n'"$1"$'\n'*) printf '%s' "$file"; return 0 ;;
+		esac
+	done
+	[ -z "${1:-}" ]
+}
+
+# Wait up to $1 seconds for all keys (one per line in $2) to be mounted.
+wait_mounted() {
+	local seconds=$1 keys=$2 k pending i
+	for i in $(seq 1 "$seconds"); do
+		pending=""
+		for k in $keys; do
+			connected_kname "$k" >/dev/null || pending="$pending $k"
+		done
+		[ -z "$pending" ] && return 0
+		sleep 1
+	done
+	return 1
+}
+
+# Connect an ejected disk again.
+# - The USB device carries only this disk (the usual case): authorize it
+#   again, as if plugged in. This resets the bridge, which also wakes a disk
+#   spun down by the eject (a SCSI rescan alone left one waiting a minute).
+# - Other disks are on the same USB device (a dock): only rescan its SCSI
+#   host, so the other disks are not touched; waits longer.
+# The record stays until the disk is back, so a failed try can be repeated.
+do_reattach() {
+	local key=$1 file path host keys name others
+	name=$(registry_field "$key" name)
+	file=$(ejected_record "$key") || {
+		log "${name:-$key}: not ejected or pulled out, plug it in"
+		return 1
+	}
+	path=$(sed -n 1p "$file")
+	host=$(sed -n 3p "$file")
+	keys=$(tail -n +4 "$file")
+	# Checked before anything comes back: the ejected disk is gone, so a disk
+	# found here is another one.
+	others=$(find "$path" -maxdepth 8 -path '*/block/sd*' -prune -print 2>/dev/null)
+	if [ -z "$others" ]; then
+		echo 0 >"$path/authorized" && sleep 1 && echo 1 >"$path/authorized" || {
+			log "${name:-$key}: the USB device did not reconnect"
+			return 1
+		}
+		if ! wait_mounted 45 "$keys"; then
+			log "${name:-$key}: reconnected (${path##*/}), but not mounted after 45 seconds; see 'journalctl -t omv-usbshare'"
+			return 1
+		fi
+		rm -f "$file"
+		log "${name:-$key}: reattached (${path##*/})"
+		return 0
+	fi
+	if [ -z "$host" ] || [ ! -w "/sys/class/scsi_host/$host/scan" ]; then
+		log "${name:-$key}: other disks are on the same USB device and its SCSI host is unknown; plug it in again"
+		return 1
+	fi
+	echo '- - -' >"/sys/class/scsi_host/$host/scan" 2>/dev/null
+	if ! wait_mounted 90 "$keys"; then
+		log "${name:-$key}: $host rescanned (other disks on the same USB device stay), but it is not mounted after 90 seconds; plug it in again"
+		return 1
+	fi
+	rm -f "$file"
+	log "${name:-$key}: reattached ($host rescanned)"
+}
+
+do_rename() {
+	local key=$1 name old kname
+	name=$(sanitize "$2")
+	if [ -z "$name" ] || [ "$name" != "$2" ]; then
+		log "invalid folder name '$2': no '/', '\\', control characters, leading dots or blanks, at most 64 characters"
+		return 1
+	fi
+	old=$(registry_field "$key" name)
+	[ -n "$old" ] || { log "$key: unknown device"; return 1; }
+	[ "$old" = "$name" ] && return 0
+	# Everything that can refuse is checked before anything changes.
+	if jq -e --arg k "$key" --arg n "$name" 'any(.[]; .name == $n and .key != $k)' "$REGISTRY" >/dev/null; then
+		log "the name '$name' is pinned to another device"
+		return 1
+	fi
+	if [ -e "$BASE/$name" ] || [ -L "$BASE/$name" ]; then
+		log "the folder '$name' already exists"
+		return 1
+	fi
+	kname=$(connected_kname "$key") || kname=""
+	# A mounted device moves to the new folder: a device in use stops the
+	# rename before anything changes.
+	if [ -n "$kname" ] && ! do_umount "$kname"; then
+		log "$old: in use, not renamed"
+		return 1
+	fi
+	if ! locked registry registry_rename "$key" "$name"; then
+		[ -n "$kname" ] && systemctl restart "$UNIT@$kname.service"
+		return 1
+	fi
+	if [ -n "$kname" ]; then
+		folder_remove "$BASE" "$old"
+		systemctl restart "$UNIT@$kname.service"
+	else
+		folder_remove "$BASE" "$old"
+		[ "$(registry_field "$key" keep)" = true ] && slot_lock "$name"
+	fi
+	log "$old: folder name is now '$name'"
+}
+
+do_keep() {
+	local key=$1 value name
+	case ${2:-} in
+		on) value=true ;;
+		off) value=false ;;
+		*) log "keep: on or off"; return 1 ;;
+	esac
+	name=$(registry_field "$key" name)
+	[ -n "$name" ] || { log "$key: unknown device"; return 1; }
+	locked registry registry_set "$key" keep "$value" || return 1
+	# A plugged-in device keeps its folder anyway; the change applies when it
+	# goes away.
+	if ! connected_kname "$key" >/dev/null; then
+		if [ "$value" = true ]; then slot_lock "$name"; else folder_remove "$BASE" "$name"; fi
+	fi
+	log "$name: keep the folder while the device is away: $2"
+}
+
+do_forget() {
+	local key=$1 name
+	name=$(registry_field "$key" name)
+	if connected_kname "$key" >/dev/null; then
+		log "${name:-$key}: the device is plugged in, eject it first"
+		return 1
+	fi
+	locked registry registry_forget "$key" || return 1
+	[ -n "$name" ] && folder_remove "$BASE" "$name"
+	log "${name:-$key}: forgotten"
+}
+
+# Connected devices and pinned names of unplugged ones.
+do_list() {
+	local file kname dir dev size used avail ro reattachable
+	registry_init
+	reattachable=$(for file in $(ejected_record); do tail -n +4 "$file"; done | jq -R . | jq -s 'map(select(. != ""))') ||
+		reattachable='[]'
+	{
+		for file in "$STATE"/*; do
+			[ -f "$file" ] || continue
+			kname=${file##*/}
+			state_read "$kname"
+			dir="$BASE/$S_NAME"
+			dev=/dev/$kname
+			read -r size used avail < <(df --block-size=1 --output=size,used,avail "$dir" 2>/dev/null | tail -n1)
+			ro=false
+			case ,$(findmnt --noheadings --output OPTIONS --mountpoint "$dir" 2>/dev/null), in
+				*,ro,*) ro=true ;;
+			esac
+			jq -n --arg key "$S_KEY" --arg kname "$kname" --arg disk "$S_DISK" --arg name "$S_NAME" \
+				--arg path "$dir" --arg devicefile "$dev" --arg fstype "$(prop "$dev" ID_FS_TYPE)" \
+				--arg label "$(blkid -o value -s LABEL "$dev" 2>/dev/null)" \
+				--arg vendor "$(prop "$dev" ID_VENDOR)" --arg model "$(prop "$dev" ID_MODEL)" \
+				--argjson size "${size:-0}" --argjson used "${used:-0}" --argjson avail "${avail:-0}" \
+				--argjson readonly "$ro" \
+				'{key: $key, connected: true, kname: $kname, disk: $disk, name: $name, path: $path,
+				  devicefile: $devicefile, fstype: $fstype, label: $label, vendor: $vendor,
+				  model: $model, size: $size, used: $used, avail: $avail, readonly: $readonly}'
+		done
+	} | jq -s --slurpfile reg "$REGISTRY" --argjson reattachable "$reattachable" --arg base "$BASE" '
+		. as $connected
+		| ($connected | map(.key)) as $keys
+		| ($reg[0] | map({key: .key, name: .name, fstype: .fstype, label: .label, model: .model,
+		                  size: .size, lastseen: .lastseen, keep: (.keep // false),
+		                  smb: (if .smb == false then false else true end)})) as $pinned
+		| ($connected | map(. as $c | ([$pinned[] | select(.key == $c.key and .key != "")] | first) as $p
+		                    | $c + {lastseen: ($p.lastseen // ""), keep: ($p.keep // false), pinned: ($p != null),
+		                           smb: (if $p == null then true else $p.smb end),
+		                           reattachable: false}))
+		  + ($pinned | map(select(.key as $k | $keys | index($k) | not))
+		             | map(. + {connected: false, pinned: true, reattachable: (.key as $k | $reattachable | index($k) != null),
+		                        kname: "", disk: "", path: ($base + "/" + .name), devicefile: "",
+		                        vendor: "", used: null, avail: null, readonly: false}))'
+}
+
+do_scan() {
+	local dev kname file dir
+	locked fs root_ensure "$BASE"
+	locked fs root_ensure "$SMBVIEW"
+	[ "$ENABLE" = 1 ] || return 0
+	# System partitions or other file systems switched off: unmount those
+	# that are shared.
+	for file in "$STATE"/*; do
+		[ -f "$file" ] || continue
+		kname=${file##*/}
+		if { [ "$SYSTEMPARTS" != 1 ] && is_system_partition "/dev/$kname"; } ||
+			{ [ "$OTHERFS" != 1 ] && is_other_fs "/dev/$kname"; }; then
+			systemctl stop "$UNIT@$kname.service"
+		fi
+	done
+	# The network view: binds of the mounted devices, no folder of anything
+	# else (left by a crash).
+	for file in "$STATE"/*; do
+		[ -f "$file" ] || continue
+		smb_visible "$(sed -n 3p "$file")" && smb_show "$(sed -n 1p "$file")"
+	done
+	for dir in "$SMBVIEW"/*; do
+		[ -e "$dir" ] || [ -L "$dir" ] || continue
+		mountpoint -q "$dir" || folder_remove "$SMBVIEW" "${dir##*/}"
+	done
+	nfs_sync
+	for dev in /sys/class/block/*; do
+		kname=${dev##*/}
+		[ -e "$STATE/$kname" ] && state_valid "$kname" && continue
+		is_usb "/dev/$kname" || continue
+		[ "$(prop "/dev/$kname" ID_FS_USAGE)" = filesystem ] || continue
+		# restart: a unit started while sharing was off is active but empty.
+		systemctl restart "$UNIT@$kname.service" || true
+	done
+	return 0
+}
+
+# The read-only setting changed: remount, nothing is unmounted. A file
+# system that only mounts read-only (needs a check) stays read-only.
+do_remount() {
+	local file mode
+	mode=rw
+	[ "$READONLY" = 1 ] && mode=ro
+	for file in "$STATE"/*; do
+		[ -f "$file" ] || continue
+		state_read "${file##*/}"
+		mount -o "remount,$mode" "$BASE/$S_NAME" 2>/dev/null ||
+			log "$S_NAME: could not be remounted $mode"
+	done
+	return 0
+}
+
+do_release() {
+	local file
+	for file in "$STATE"/*; do
+		[ -f "$file" ] || continue
+		systemctl stop "$UNIT@${file##*/}.service"
+	done
+	return 0
+}
+
+case "${1:-}" in
+	mount) do_mount "${2:?}" ;;
+	umount) do_umount "${2:?}" "${3:-}" ;;
+	cleanup) do_cleanup "${2:?}" ;;
+	eject) do_eject "${2:?}" ;;
+	reattach) do_reattach "${2:?}" ;;
+	rename) do_rename "${2:?}" "${3:?}" ;;
+	keep) do_keep "${2:?}" "${3:-}" ;;
+	smb) do_smb "${2:?}" "${3:-}" ;;
+	forget) do_forget "${2:?}" ;;
+	list) do_list ;;
+	scan) do_scan ;;
+	remount) do_remount ;;
+	release) do_release ;;
+	containers) do_containers "${2:?}" "${3:?}" ;;
+	nfssync) nfs_sync ;;
+	*)
+		echo "usage: omv-usbshare mount|umount|cleanup|eject <kname> | reattach|forget <key> | rename <key> <name> | keep|smb <key> on|off | list | scan | remount | release | containers <dir> gone|back | nfssync" >&2
+		exit 2
+		;;
+esac

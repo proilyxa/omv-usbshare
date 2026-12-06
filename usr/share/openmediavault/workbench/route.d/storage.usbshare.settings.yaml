@@ -1,0 +1,8 @@
+version: "1.0"
+type: route
+data:
+  url: "/storage/usbshare/settings"
+  title: _("Settings")
+  editing: true
+  notificationTitle: _("Updated USB share settings.")
+  component: omv-storage-usbshare-settings-form-page

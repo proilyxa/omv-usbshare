@@ -1,0 +1,205 @@
+version: "1.0"
+type: component
+data:
+  name: omv-storage-usbshare-device-datatable-page
+  type: datatablePage
+  config:
+    autoReload: 5000
+    stateId: b33a1536-f9c6-4e7e-b0ce-98f77fb2b5fd
+    sorters:
+      - dir: asc
+        prop: name
+    store:
+      proxy:
+        service: UsbShare
+        get:
+          method: getList
+    rowId: path
+    rowEnumFmt: "{{ name }}"
+    columns:
+      - name: _("Folder")
+        prop: name
+        flexGrow: 1
+        minWidth: 90
+        sortable: true
+        cellTemplateName: text
+        cellTemplateConfig:
+          tooltip: "{{ path }}"
+      - name: _("Path")
+        prop: path
+        flexGrow: 2
+        minWidth: 180
+        sortable: true
+        cellTemplateName: copyToClipboard
+      - name: _("Connected")
+        prop: connected
+        flexGrow: 1
+        minWidth: 110
+        sortable: true
+        cellTemplateName: checkIcon
+      - name: _("Containers")
+        prop: keep
+        flexGrow: 1
+        minWidth: 110
+        sortable: true
+        cellTemplateName: checkIcon
+      - name: _("SMB")
+        prop: smb
+        flexGrow: 1
+        minWidth: 70
+        sortable: true
+        cellTemplateName: checkIcon
+      - name: _("Device")
+        prop: devicefile
+        hidden: true
+        flexGrow: 1
+        sortable: true
+      - name: _("File system")
+        prop: fstype
+        flexGrow: 1
+        minWidth: 100
+        sortable: true
+      - name: _("Label")
+        prop: label
+        hidden: true
+        flexGrow: 1
+        sortable: true
+      - name: _("Model")
+        prop: model
+        flexGrow: 2
+        minWidth: 140
+        sortable: true
+      - name: _("Size")
+        prop: size
+        flexGrow: 1
+        minWidth: 90
+        sortable: true
+        cellTemplateName: binaryUnit
+      - name: _("Used")
+        prop: used
+        hidden: true
+        flexGrow: 1
+        sortable: true
+        cellTemplateName: binaryUnit
+      - name: _("Free")
+        prop: avail
+        flexGrow: 1
+        minWidth: 90
+        sortable: true
+        cellTemplateName: binaryUnit
+      - name: _("Read-only")
+        prop: readonly
+        hidden: true
+        flexGrow: 1
+        sortable: true
+        cellTemplateName: checkIcon
+      - name: _("Last seen")
+        prop: lastseen
+        hidden: true
+        flexGrow: 2
+        sortable: true
+        cellTemplateName: localeDateTime
+    actions:
+      - type: iconButton
+        icon: "mdi:eject"
+        tooltip: _("Eject")
+        enabledConstraints:
+          minSelected: 1
+          maxSelected: 1
+          constraint:
+            - operator: truthy
+              arg0:
+                prop: connected
+        confirmationDialogConfig:
+          template: confirmation
+          message: _("Do you really want to eject this device? All its file systems are unmounted, a hard disk spins down, and the device can be removed afterwards. To use it again, plug it in again or press Reattach while it is still plugged in.")
+        execute:
+          type: request
+          request:
+            service: UsbShare
+            method: eject
+            progressMessage: _("Ejecting the device ...")
+            params:
+              kname: "{{ _selected[0].kname }}"
+      - type: iconButton
+        icon: "mdi:usb-flash-drive"
+        tooltip: _("Reattach")
+        enabledConstraints:
+          minSelected: 1
+          maxSelected: 1
+          constraint:
+            - operator: truthy
+              arg0:
+                prop: reattachable
+        execute:
+          type: request
+          request:
+            service: UsbShare
+            method: reattach
+            progressMessage: _("Reattaching the device, a disk may take a few seconds to spin up ...")
+            params:
+              key: "{{ _selected[0].key }}"
+      - type: iconButton
+        icon: edit
+        tooltip: _("Edit")
+        enabledConstraints:
+          minSelected: 1
+          maxSelected: 1
+          constraint:
+            - operator: truthy
+              arg0:
+                prop: pinned
+        execute:
+          type: formDialog
+          formDialog:
+            title: _("Folder of the device")
+            fields:
+              - type: hidden
+                name: key
+                value: "{{ _selected[0].key | safe }}"
+              - type: textInput
+                name: name
+                label: _("Folder name")
+                hint: _("The folder in /srv/usbshare. The device always gets this folder, no other device gets it. A plugged-in device is remounted.")
+                value: "{{ _selected[0].name | safe }}"
+                validators:
+                  required: true
+                  maxLength: 64
+              - type: checkbox
+                name: keep
+                label: _("For containers")
+                hint: _("Keep the folder while the device is away, empty and write-protected, so nothing lands on the system disk. Bind exactly this device into a container with the volume /srv/usbshare/FOLDER:/data:rslave (compose). Containers that bind the folder are restarted when the device goes away.")
+                value: "{{ _selected[0].keep }}"
+              - type: checkbox
+                name: smb
+                label: _("Visible in SMB")
+                hint: _("Show the folder in the shared folder usbshare (SMB, NFS). Hidden, it is not there at all, for clients already connected too; on the server (/srv/usbshare, Docker) it stays as it is.")
+                value: "{{ _selected[0].smb }}"
+            buttons:
+              submit:
+                text: _("Save")
+                execute:
+                  type: request
+                  request:
+                    service: UsbShare
+                    method: update
+      - type: iconButton
+        icon: "mdi:delete-forever"
+        tooltip: _("Forget")
+        enabledConstraints:
+          minSelected: 1
+          maxSelected: 1
+          constraint:
+            - operator: falsy
+              arg0:
+                prop: connected
+        confirmationDialogConfig:
+          template: confirmation
+          message: _("Forget this device? Its folder name becomes free; plugged in again, it gets a new one.")
+        execute:
+          type: request
+          request:
+            service: UsbShare
+            method: forget
+            params:
+              key: "{{ _selected[0].key }}"

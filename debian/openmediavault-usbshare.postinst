@@ -1,0 +1,103 @@
+#!/bin/sh
+
+set -e
+
+. /etc/default/openmediavault
+. /usr/share/openmediavault/scripts/helper-functions
+
+# The same UUIDs on all systems.
+# The shared folder "usbshare": the network view /srv/usbshare-smb.
+SHAREDFOLDER_UUID="96ae8043-ef35-46a0-8eba-d43e64a0984f"
+# A hidden mount point of the root file system owned by this plugin, the
+# same kind of entry openmediavault-sharerootfs creates (with its own UUID).
+MNTENT_UUID="647ead17-6293-4d68-bae5-0cc41b1c947c"
+VIEW_RELDIR="srv/usbshare-smb/"
+
+create_mntent() {
+	omv_config_exists "/config/system/fstab/mntent[uuid='${MNTENT_UUID}']" && return 0
+	mntent=$(salt-call --local --retcode-passthrough --no-color \
+		--out=json mount.fstab | jq --compact-output '.[] | .["/"]')
+	if [ "${mntent}" = "null" ]; then
+		omv_warning "No root filesystem has been found."
+		return 1
+	fi
+	device=$(salt-call --local --retcode-passthrough --no-color \
+		--out=json omv_utils.get_root_filesystem | jq --raw-output '.[]')
+	fstype=$(echo "${mntent}" | jq --raw-output '.fstype')
+	opts=$(echo "${mntent}" | jq --raw-output '.opts | join(",")')
+	dump=$(echo "${mntent}" | jq --raw-output '.dump')
+	pass=$(echo "${mntent}" | jq --raw-output '.pass')
+	object="<uuid>${MNTENT_UUID}</uuid>"
+	object="${object}<fsname>${device}</fsname>"
+	object="${object}<dir>/</dir>"
+	object="${object}<type>${fstype}</type>"
+	object="${object}<opts>${opts}</opts>"
+	object="${object}<freq>${dump}</freq>"
+	object="${object}<passno>${pass}</passno>"
+	object="${object}<hidden>1</hidden>"
+	object="${object}<usagewarnthreshold>0</usagewarnthreshold>"
+	object="${object}<comment>openmediavault-usbshare</comment>"
+	omv_config_add_node_data "/config/system/fstab" "mntent" "${object}"
+}
+
+create_sharedfolder() {
+	omv_config_exists "/config/system/shares/sharedfolder[uuid='${SHAREDFOLDER_UUID}']" && return 0
+	name="usbshare"
+	i=2
+	while omv_config_exists "/config/system/shares/sharedfolder[name='${name}']"; do
+		name="usbshare${i}"
+		i=$((i + 1))
+	done
+	object="<uuid>${SHAREDFOLDER_UUID}</uuid>"
+	object="${object}<name>${name}</name>"
+	object="${object}<comment>USB storage devices (openmediavault-usbshare)</comment>"
+	object="${object}<mntentref>${MNTENT_UUID}</mntentref>"
+	object="${object}<reldirpath>${VIEW_RELDIR}</reldirpath>"
+	object="${object}<privileges></privileges>"
+	omv_config_add_node_data "/config/system/shares" "sharedfolder" "${object}"
+	echo "Created the shared folder '${name}' (/srv/usbshare-smb)."
+}
+
+case "$1" in
+	configure)
+		dpkg-trigger update-workbench
+
+		echo "Updating configuration database ..."
+		omv-confdbadm create "conf.service.usbshare"
+		if [ -n "$2" ]; then
+			omv-confdbadm migrate "conf.service.usbshare" "${2}"
+		fi
+
+		# Device folders (server, containers) and the network view, owned by
+		# root, 0755; the deployment below makes them immutable.
+		[ -d /srv/usbshare ] || mkdir -m 0755 /srv/usbshare
+		[ -d /srv/usbshare-smb ] || mkdir -m 0755 /srv/usbshare-smb
+		if create_mntent; then
+			create_sharedfolder
+		fi
+
+		udevadm control --reload || true
+		systemctl daemon-reload || true
+		systemctl enable --now openmediavault-usbshare-nfs.path >/dev/null 2>&1 || true
+		# Writes the settings and mounts what is plugged in. Retried once (the
+		# engine may be restarting), then a warning: nothing is mounted until
+		# the settings are applied.
+		if ! omv-salt deploy run --quiet usbshare; then
+			sleep 3
+			omv-salt deploy run --quiet usbshare ||
+				omv_warning "The USB share settings could not be applied, nothing is mounted. Run 'omv-salt deploy run usbshare' or apply the settings in the web interface."
+		fi
+	;;
+
+	abort-upgrade|abort-remove|abort-deconfigure)
+		# prerm released the devices: mount them again.
+		/usr/sbin/omv-usbshare scan || true
+	;;
+
+	*)
+		echo "postinst called with unknown argument '$1'" >&2
+		exit 1
+	;;
+esac
+
+exit 0

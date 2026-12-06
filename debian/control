@@ -1,0 +1,21 @@
+Source: openmediavault-usbshare
+Section: net
+XB-Plugin-Section: filesharing
+Priority: optional
+Maintainer: proilyxa <proilyxa@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: openmediavault-usbshare
+Architecture: all
+Depends: openmediavault (>= 8.8), jq, udev, e2fsprogs, smartmontools, ${misc:Depends}
+Description: openmediavault USB share plugin
+ Shows every USB storage device that is plugged in as a folder of one
+ permanent shared folder (usbshare), like the usbshare folders of a
+ Synology NAS. A device is mounted when it is plugged in and unmounted when
+ it is ejected in the web interface or pulled out. Folder names are pinned to
+ the file system, a device can be bound into a Docker container, hidden from
+ the network, ejected (a hard disk spins down) and reattached. Samba and NFS
+ are never reconfigured. Removing the plugin (purge) undoes everything it set
+ up.

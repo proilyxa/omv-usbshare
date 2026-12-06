@@ -1,0 +1,6 @@
+[Unit]
+Description=NFS exports of the USB share devices
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/omv-usbshare nfssync

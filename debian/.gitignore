@@ -1,0 +1,5 @@
+openmediavault-usbshare/
+.debhelper/
+files
+*.substvars
+debhelper-build-stamp

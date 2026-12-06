@@ -1,0 +1,54 @@
+#!/bin/sh
+
+set -e
+
+# Containers (running or not) with a bind volume below /srv/usbshare or
+# /srv/usbshare-smb. After the removal nothing mounts the devices there:
+# started again, Docker creates the missing folder on the system disk and the
+# container writes there instead of to the device.
+warn_containers() {
+	command -v docker >/dev/null || return 0
+	ids=$(timeout 10 docker ps -aq 2>/dev/null) || return 0
+	[ -n "${ids}" ] || return 0
+	# shellcheck disable=SC2086
+	found=$(timeout 10 docker inspect --format '{{.Name}}{{range .Mounts}}{{if eq .Type "bind"}}{{"\t"}}{{.Source}}{{end}}{{end}}' ${ids} 2>/dev/null |
+		awk -F'\t' '{ for (i = 2; i <= NF; i++) if ($i ~ /^\/srv\/usbshare(-smb)?(\/|$)/) { sub(/^\//, "", $1); print "  " $1 ": " $i } }')
+	[ -n "${found}" ] || return 0
+	cat >&2 <<WARNING
+WARNING: these Docker containers use USB share folders:
+${found}
+After the removal nothing mounts USB devices there. When such a container
+starts again, Docker creates the missing folder on the system disk and the
+container writes there instead of to the device. Stop the containers or
+change their volumes.
+WARNING
+}
+
+case "$1" in
+	remove|deconfigure)
+		warn_containers
+		# Unmount every shared USB device before the script goes away, and
+		# stop all share units, also those that mounted nothing (a skipped
+		# EFI partition).
+		systemctl disable --now openmediavault-usbshare-nfs.path >/dev/null 2>&1 || true
+		/usr/sbin/omv-usbshare release || true
+		systemctl stop 'openmediavault-usbshare@*.service' 2>/dev/null || true
+		# Container work started by the plugin (finding and restarting
+		# containers) finishes first.
+		i=0
+		while [ $i -lt 60 ] && [ -n "$(systemctl list-units --no-legend --state=active,activating 'omv-usbshare-*' 2>/dev/null)" ]; do
+			sleep 1
+			i=$((i + 1))
+		done
+	;;
+
+	upgrade|failed-upgrade)
+	;;
+
+	*)
+		echo "prerm called with unknown argument '$1'" >&2
+		exit 1
+	;;
+esac
+
+exit 0

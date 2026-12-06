@@ -1,0 +1,39 @@
+{
+	"type": "config",
+	"id": "conf.service.usbshare",
+	"title": "USB share",
+	"queryinfo": {
+		"xpath": "//services/usbshare",
+		"iterable": false
+	},
+	"properties": {
+		"enable": {
+			"type": "boolean",
+			"default": true
+		},
+		"readonly": {
+			"type": "boolean",
+			"default": false
+		},
+		"naming": {
+			"type": "string",
+			"enum": [
+				"number",
+				"label"
+			],
+			"default": "number"
+		},
+		"systemparts": {
+			"type": "boolean",
+			"default": false
+		},
+		"showunplugged": {
+			"type": "boolean",
+			"default": false
+		},
+		"otherfs": {
+			"type": "boolean",
+			"default": false
+		}
+	}
+}

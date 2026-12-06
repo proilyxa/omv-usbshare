@@ -1,0 +1,5 @@
+# openmediavault-usbshare: every USB file system starts its share unit.
+# The unit decides whether to mount (sharing enabled, file system not used
+# by openmediavault itself).
+# USB by the driver: a USB-SATA bridge (uas) reports ID_BUS=ata.
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_USB_DRIVER}=="usb-storage|uas", ENV{ID_FS_USAGE}=="filesystem", TAG+="systemd", ENV{SYSTEMD_WANTS}+="openmediavault-usbshare@%k.service"

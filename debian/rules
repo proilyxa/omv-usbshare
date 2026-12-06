@@ -1,0 +1,7 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+# The unit is a template started by udev, there is nothing to enable.
+override_dh_installsystemd:

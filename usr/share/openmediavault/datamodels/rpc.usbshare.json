@@ -1,0 +1,108 @@
+[
+	{
+		"type": "rpc",
+		"id": "rpc.usbshare.setsettings",
+		"params": {
+			"type": "object",
+			"properties": {
+				"enable": {
+					"type": "boolean",
+					"required": true
+				},
+				"readonly": {
+					"type": "boolean",
+					"required": true
+				},
+				"naming": {
+					"type": "string",
+					"enum": [
+						"number",
+						"label"
+					],
+					"required": true
+				},
+				"systemparts": {
+					"type": "boolean",
+					"required": true
+				},
+				"showunplugged": {
+					"type": "boolean",
+					"required": true
+				},
+				"otherfs": {
+					"type": "boolean",
+					"required": true
+				}
+			}
+		}
+	},
+	{
+		"type": "rpc",
+		"id": "rpc.usbshare.eject",
+		"params": {
+			"type": "object",
+			"properties": {
+				"kname": {
+					"type": "string",
+					"pattern": "^[a-z0-9]+$",
+					"required": true
+				}
+			}
+		}
+	},
+	{
+		"type": "rpc",
+		"id": "rpc.usbshare.update",
+		"params": {
+			"type": "object",
+			"properties": {
+				"key": {
+					"type": "string",
+					"pattern": "^[a-z0-9]+:[A-Za-z0-9._-]+:[0-9]+$",
+					"required": true
+				},
+				"name": {
+					"type": "string",
+					"pattern": "^[^\\/\\\\]{1,64}$",
+					"required": true
+				},
+				"keep": {
+					"type": "boolean",
+					"required": true
+				},
+				"smb": {
+					"type": "boolean",
+					"required": true
+				}
+			}
+		}
+	},
+	{
+		"type": "rpc",
+		"id": "rpc.usbshare.forget",
+		"params": {
+			"type": "object",
+			"properties": {
+				"key": {
+					"type": "string",
+					"pattern": "^[a-z0-9]+:[A-Za-z0-9._-]+:[0-9]+$",
+					"required": true
+				}
+			}
+		}
+	},
+	{
+		"type": "rpc",
+		"id": "rpc.usbshare.reattach",
+		"params": {
+			"type": "object",
+			"properties": {
+				"key": {
+					"type": "string",
+					"pattern": "^[a-z0-9]+:[A-Za-z0-9._-]+:[0-9]+$",
+					"required": true
+				}
+			}
+		}
+	}
+]

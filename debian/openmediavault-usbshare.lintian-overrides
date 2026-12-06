@@ -1,0 +1,10 @@
+# openmediavault plugins ship their Salt states below /srv/salt (as all
+# official plugins do), carry the Plugin-Section field read by the plugin
+# manager, and manage their units and udev rules from maintainer scripts.
+openmediavault-usbshare: dir-or-file-in-srv *
+openmediavault-usbshare: unknown-field Plugin-Section
+openmediavault-usbshare: maintainer-script-calls-systemctl *
+openmediavault-usbshare: command-with-path-in-maintainer-script *
+openmediavault-usbshare: initial-upload-closes-no-bugs *
+openmediavault-usbshare: no-manual-page *
+openmediavault-usbshare: uses-implicit-await-trigger *

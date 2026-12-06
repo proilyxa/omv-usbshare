@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch the NFS exports of openmediavault for the USB share
+
+[Path]
+# openmediavault rewrites /etc/exports when NFS shares change; the exports
+# of the USB devices (clients, options) follow.
+PathChanged=/etc/exports
+
+[Install]
+WantedBy=multi-user.target

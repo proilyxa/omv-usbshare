@@ -1,0 +1,11 @@
+#!/bin/bash
+# usbplug <vmid> <image name in /var/lib/vz/usbtest without .img> in|out
+# Hot-plugs a disk image into the VM as a USB stick on its qemu-xhci bus.
+set -e
+vmid=$1 name=$2 action=$3
+case $action in
+  in)  printf "%s\n" "drive_add 0 if=none,id=usb_$name,file=/var/lib/vz/usbtest/$name.img,format=raw,cache=none" \
+                       "device_add usb-storage,bus=xhci0.0,drive=usb_$name,id=dev_$name,removable=on" | qm monitor "$vmid" ;;
+  out) printf "%s\n" "device_del dev_$name" | qm monitor "$vmid" ;;
+  *) echo "usage: usbplug <vmid> <name> in|out" >&2; exit 2 ;;
+esac

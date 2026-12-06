@@ -1,0 +1,130 @@
+#!/bin/sh
+#
+# Removing the plugin leaves the system as it was before it was installed.
+#   remove: nothing of it runs or is mounted any more, no write-protected
+#           folders, no pending "apply" of it; its configuration stays.
+#   purge:  (the web UI uninstalls with purge) also its configuration, the
+#           shared folder "usbshare" with the SMB/NFS shares made for it, its
+#           mount point of the root file system and the pinned names.
+
+set -e
+
+. /etc/default/openmediavault
+. /usr/share/openmediavault/scripts/helper-functions
+
+SHAREDFOLDER_UUID="96ae8043-ef35-46a0-8eba-d43e64a0984f"
+MNTENT_UUID="647ead17-6293-4d68-bae5-0cc41b1c947c"
+
+omv_module_is_dirty_usbshare() {
+	dirty=/var/lib/openmediavault/dirtymodules.json
+	[ -f "${dirty}" ] && jq -e 'index("usbshare")' "${dirty}" >/dev/null 2>&1
+}
+
+cleanup_runtime() {
+	# Disks ejected in the web UI but still plugged in: connect them again,
+	# as they were before (the udev rule is gone, nothing mounts them).
+	for record in /run/openmediavault-usbshare/ejected/*; do
+		[ -f "${record}" ] || continue
+		path=$(head -n1 "${record}")
+		if [ -w "${path}/authorized" ]; then
+			echo 0 >"${path}/authorized" && echo 1 >"${path}/authorized" || true
+		fi
+	done
+	# Mounts left behind (prerm unmounted them already): devices, network
+	# view, deepest first.
+	findmnt --list --noheadings --output TARGET | grep -E '^/srv/usbshare(-smb)?/' | sort -r |
+		while IFS= read -r target; do
+			umount --lazy "${target}" || true
+		done
+	# The roots are immutable while the plugin is installed; then device
+	# folders, also the write-protected ones of devices "for containers":
+	# only empty directories go.
+	chattr -i /srv/usbshare /srv/usbshare-smb 2>/dev/null || true
+	for dir in /srv/usbshare/* /srv/usbshare-smb/*; do
+		[ -d "${dir}" ] || continue
+		chattr -i "${dir}" 2>/dev/null || true
+		rmdir "${dir}" 2>/dev/null || true
+	done
+	rm -rf /run/openmediavault-usbshare
+	# NFS exports of the devices.
+	if [ -e /etc/exports.d/openmediavault-usbshare.exports ]; then
+		rm -f /etc/exports.d/openmediavault-usbshare.exports
+		exportfs -ra 2>/dev/null || true
+	fi
+	rm -f /etc/systemd/system/multi-user.target.wants/openmediavault-usbshare-nfs.path
+	# A pending "apply" of this plugin would fail without its salt state. When
+	# nothing else is pending, the revisions of the configuration database
+	# (config.xml.NNNN, kept for "revert") go too, as after an apply.
+	# The list is changed the way openmediavault writes it (locked, its JSON).
+	if omv_module_is_dirty_usbshare; then
+		left=$(php -c /etc/openmediavault <<'PHP'
+<?php
+require_once("openmediavault/autoloader.inc");
+$file = new \OMV\Json\File(\OMV\Environment::get("OMV_ENGINED_DIRTY_MODULES_FILE"));
+$file->open("c+", LOCK_EX);
+$modules = $file->isEmpty() ? [] : $file->read();
+$modules = array_values(array_diff($modules, ["usbshare"]));
+$file->write($modules);
+$file->close();
+echo count($modules);
+PHP
+		) || left=1
+		if [ "${left}" = "0" ]; then
+			rm -f "${OMV_CONFIG_FILE:-/etc/openmediavault/config.xml}".[0-9][0-9][0-9][0-9]
+		fi
+	fi
+	# The rule is gone: refresh the udev database of USB disks so their
+	# devices no longer pull in the share unit, then forget the units.
+	udevadm control --reload || true
+	for dev in /sys/class/block/*; do
+		[ -e "${dev}/uevent" ] || continue
+		udevadm info --query=property --path="${dev}" 2>/dev/null | grep -q 'openmediavault-usbshare@' &&
+			udevadm trigger --action=change "${dev}" || true
+	done
+	udevadm settle --timeout=10 || true
+	systemctl daemon-reload || true
+	systemctl reset-failed 'openmediavault-usbshare@*' 2>/dev/null || true
+	dpkg-trigger update-workbench
+	dpkg-trigger restart-engined || true
+}
+
+case "$1" in
+	purge)
+		cleanup_runtime
+		echo "Cleaning up configuration database ..."
+		omv_config_delete "/config/services/usbshare"
+		# The SMB and NFS shares of the shared folder exist only for it.
+		smb_shares=$(omv_config_get_count "/config/services/smb/shares/share[sharedfolderref='${SHAREDFOLDER_UUID}']")
+		nfs_shares=$(omv_config_get_count "/config/services/nfs/shares/share[sharedfolderref='${SHAREDFOLDER_UUID}']")
+		[ "${smb_shares}" = "0" ] || omv_config_delete "/config/services/smb/shares/share[sharedfolderref='${SHAREDFOLDER_UUID}']"
+		[ "${nfs_shares}" = "0" ] || omv_config_delete "/config/services/nfs/shares/share[sharedfolderref='${SHAREDFOLDER_UUID}']"
+		if [ "$(omv_config_get_count "//sharedfolderref[.='${SHAREDFOLDER_UUID}']")" = "0" ]; then
+			omv_config_delete "/config/system/shares/sharedfolder[uuid='${SHAREDFOLDER_UUID}']"
+			rmdir /srv/usbshare-smb /srv/usbshare 2>/dev/null || true
+		else
+			omv_warning "The shared folder 'usbshare' is still used by another service, it was kept (/srv/usbshare-smb)."
+		fi
+		if [ "$(omv_config_get_count "//mntentref[.='${MNTENT_UUID}']")" = "0" ]; then
+			omv_config_delete "/config/system/fstab/mntent[uuid='${MNTENT_UUID}']"
+		fi
+		rm -rf /var/lib/openmediavault-usbshare
+		rm -f /etc/openmediavault/usbshare.conf
+		# The services drop the removed shares now, not on the next apply.
+		[ "${smb_shares}" = "0" ] || omv-salt deploy run --quiet samba || true
+		[ "${nfs_shares}" = "0" ] || omv-salt deploy run --quiet nfs || true
+	;;
+
+	remove)
+		cleanup_runtime
+	;;
+
+	upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+	;;
+
+	*)
+		echo "postrm called with unknown argument '$1'" >&2
+		exit 1
+	;;
+esac
+
+exit 0

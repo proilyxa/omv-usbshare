@@ -1,0 +1,6 @@
+{{ pillar['headers']['multiline'] }}
+ENABLE={{ 1 if config.enable | to_bool else 0 }}
+READONLY={{ 1 if config.readonly | to_bool else 0 }}
+NAMING={{ 'label' if config.naming == 'label' else 'number' }}
+SYSTEMPARTS={{ 1 if config.systemparts | to_bool else 0 }}
+OTHERFS={{ 1 if config.otherfs | to_bool else 0 }}

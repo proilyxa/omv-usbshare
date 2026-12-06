@@ -1,0 +1,55 @@
+version: "1.0"
+type: component
+data:
+  name: omv-storage-usbshare-settings-form-page
+  type: formPage
+  config:
+    request:
+      service: UsbShare
+      get:
+        method: getSettings
+      post:
+        method: setSettings
+    fields:
+      - type: checkbox
+        name: enable
+        label: _("Enabled")
+        hint: _("Mount every USB storage device that is plugged in as a folder in /srv/usbshare (server, Docker). The devices visible on the network are in the shared folder 'usbshare' (/srv/usbshare-smb); create an SMB share for it once. Devices that are configured in 'File Systems' or used by a USB backup job are left alone.")
+        value: true
+      - type: select
+        name: naming
+        label: _("Folder names")
+        hint: _("How a device that is plugged in for the first time is named. The name is then pinned to its file system. The same device always gets the same folder, another device never gets it. Change it in 'Devices'.")
+        value: number
+        store:
+          data:
+            - - number
+              - _("Numbers (usb1, usb2, ...)")
+            - - label
+              - _("File system label")
+      - type: checkbox
+        name: otherfs
+        label: _("Other file systems")
+        hint: _("Also mount ext2, ext3, btrfs, xfs, f2fs, HFS+, UDF and ISO 9660. Off, only FAT, exFAT, NTFS and ext4 are mounted. The kernel drivers of the other file systems are not meant for deliberately corrupted images, so a crafted stick could crash the system.")
+        value: false
+      - type: checkbox
+        name: systemparts
+        label: _("Show system partitions")
+        hint: _("Also mount EFI system partitions (the small boot partition that macOS and Windows put on GPT disks). They hold boot files, not your data.")
+        value: false
+      - type: checkbox
+        name: showunplugged
+        label: _("Show unplugged devices")
+        hint: _("List remembered devices that are not plugged in (to rename or forget them). Off, the list shows only what is plugged in, like Synology. An ejected device that is still plugged in is always listed.")
+        value: false
+      - type: checkbox
+        name: readonly
+        label: _("Read-only")
+        hint: _("Mount the devices read-only. Changing this remounts the devices that are plugged in.")
+        value: false
+    buttons:
+      - template: submit
+      - template: cancel
+        execute:
+          type: url
+          url: /storage/usbshare

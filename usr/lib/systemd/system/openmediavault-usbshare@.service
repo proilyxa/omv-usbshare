@@ -1,0 +1,15 @@
+[Unit]
+Description=USB share of /dev/%I
+# Stopped (and unmounted) as soon as the device disappears.
+BindsTo=dev-%i.device
+After=dev-%i.device local-fs.target
+
+[Service]
+Type=oneshot
+Environment=OMV_USBSHARE_UNIT=1
+RemainAfterExit=yes
+ExecStart=/usr/sbin/omv-usbshare mount %I
+ExecStop=/usr/sbin/omv-usbshare umount %I --force
+# Also after a failed or interrupted start (device pulled out while mounting).
+ExecStopPost=/usr/sbin/omv-usbshare cleanup %I
+TimeoutSec=120

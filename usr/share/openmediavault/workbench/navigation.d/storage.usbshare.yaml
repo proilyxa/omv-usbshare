@@ -1,0 +1,8 @@
+version: "1.0"
+type: navigation-item
+data:
+  path: "storage.usbshare"
+  position: 70
+  text: _("USB Share")
+  icon: "mdi:usb-flash-drive"
+  url: "/storage/usbshare"

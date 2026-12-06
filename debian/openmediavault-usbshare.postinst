@@ -50,7 +50,7 @@ create_sharedfolder() {
 	done
 	object="<uuid>${SHAREDFOLDER_UUID}</uuid>"
 	object="${object}<name>${name}</name>"
-	object="${object}<comment>USB storage devices (openmediavault-usbshare)</comment>"
+	object="${object}<comment>USB devices (openmediavault-usbshare). Recursive permission changes also apply to files on ext4 devices.</comment>"
 	object="${object}<mntentref>${MNTENT_UUID}</mntentref>"
 	object="${object}<reldirpath>${VIEW_RELDIR}</reldirpath>"
 	object="${object}<privileges></privileges>"

@@ -79,3 +79,30 @@ Description: openmediavault USB share plugin
  undoes everything it set up.
 Plugin-Section: filesharing
 
+Package: openmediavault-usbshare
+Architecture: all
+Version: 8.1.2-1
+Priority: optional
+Section: net
+Maintainer: proilyxa <proilyxa@users.noreply.github.com>
+Installed-Size: 156
+Depends: openmediavault (>= 8.8), jq, udev, e2fsprogs, smartmontools
+Filename: pool/main/openmediavault-usbshare_8.1.2-1_all.deb
+Size: 32340
+MD5sum: fdd67d825ebb9a17c87d888fd8f0f686
+SHA1: 9e46220b0a261220ac5511827b22c4c1a6fd2309
+SHA256: 2f1c114c264ed95d48c532b290cbc9506d39a171e3fd1c7dcfad35e0e417362a
+SHA512: 6c1c8a6014cdc22ad5ec68dc818cd5999361c46a4ee9c5fd0dc6072922a7c04906412f6e6f665d5a795f78dea450e1e9183ffd3b4143a951a9b1455e7491c852
+Description: openmediavault USB share plugin
+ Shows every USB storage device that is plugged in as a folder of one
+ permanent shared folder (usbshare), like the usbshare folders of a
+ Synology NAS. A device is mounted when it is plugged in, a card when it is
+ put into a card reader, and unmounted when it is ejected in the web
+ interface or pulled out. Folder names are pinned to the file system. A
+ device can be bound into a Docker or Podman container, hidden from the
+ network, ejected (a hard disk spins down) and reattached. The SMB and NFS
+ shares of usbshare are made by the administrator as usual; the plugin adds
+ what they need for devices that come and go. Removing the plugin (purge)
+ undoes everything it set up.
+Plugin-Section: filesharing
+

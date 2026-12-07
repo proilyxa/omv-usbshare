@@ -202,6 +202,7 @@ if command -v docker >/dev/null && docker image inspect busybox >/dev/null 2>&1;
 	if docker run -d --network=none --name "$CONTAINER" -v "/srv/usbshare/$NAME:/data:rslave" busybox sleep 1d >/dev/null 2>&1; then
 		CONTAINER_RUNNING=1
 		check "container sees the device" container_has_device
+		STARTED=$(docker inspect -f '{{.State.StartedAt}}' "$CONTAINER")
 	fi
 else
 	echo "   (no Docker with a busybox image: container checks skipped)"
@@ -220,6 +221,9 @@ KNAME=$(field kname)
 check "reattached: mounted" mountpoint -q "/srv/usbshare/$NAME"
 if [ "$CONTAINER_RUNNING" = 1 ]; then
 	check "container got the device back (rslave)" wait_for 10 container_has_device
+	sleep 5
+	check "rslave container was not restarted" \
+		sh -c "[ \"\$(docker inspect -f '{{.State.StartedAt}}' $CONTAINER)\" = '$STARTED' ]"
 fi
 
 echo "== Release"

@@ -488,8 +488,10 @@ containers_refresh() {
 # Restart running Docker and Podman (rootful) containers that do not see the
 # change of a device folder by mount propagation:
 # - bound to the folder of the device (or a path below it, in /srv/usbshare
-#   or /srv/usbshare-net): "gone", all of them (they would hold the gone file
-#   system); "back", those without rslave/rshared;
+#   or /srv/usbshare-net) without rslave/rshared: "gone" (they would hold the
+#   gone file system) and "back" (they would keep the empty folder). With
+#   rslave/rshared the change reaches them by itself, and a restart would
+#   only cut off a write in progress;
 # - bound to a root (/srv/usbshare, /srv/usbshare-net) without
 #   rslave/rshared: only with the setting "Restart containers without
 #   rslave" (a restart cuts off a write in progress to another device);
@@ -513,7 +515,7 @@ do_containers() {
 					slave = (m[3] ~ /^r?(slave|shared)$/)
 					sub(/\/+$/, "", m[2])
 					if (m[2] == dir || index(m[2], dir "/") == 1 || m[2] == ndir || index(m[2], ndir "/") == 1) {
-						if (event == "back" && slave) continue
+						if (slave) continue
 					} else if (m[2] == base || m[2] == net) {
 						if (slave || roots != 1) continue
 					} else continue

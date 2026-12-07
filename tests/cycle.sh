@@ -141,6 +141,10 @@ fi
 NAME=$(field name)
 KNAME=$(field kname)
 KEY=$(field key)
+if [ -z "$KNAME" ]; then
+	fail "device $UUID is not mounted (plug it in; the plugin stays installed, purge it by hand)"
+	exit 1
+fi
 echo "   device: $NAME ($KNAME, $KEY)"
 check "$NAME mounted in /srv/usbshare and /srv/usbshare-net" \
 	sh -c "mountpoint -q /srv/usbshare/$NAME && mountpoint -q /srv/usbshare-net/$NAME"
@@ -197,33 +201,48 @@ container_has_device() {
 echo "== keep folder and a container"
 omv-usbshare keep "$KEY" on >/dev/null 2>&1
 CONTAINER_RUNNING=0
+started() { docker inspect -f '{{.State.StartedAt}}' "$CONTAINER"; }
+# Container work of the plugin runs in the background: wait until it is done.
+plugin_idle() {
+	sleep 3
+	[ -z "$(systemctl list-units --no-legend --state=active,activating 'omv-usbshare-refresh-*' 'omv-usbshare-restart-*')" ]
+}
 if command -v docker >/dev/null && docker image inspect busybox >/dev/null 2>&1; then
 	docker rm -f "$CONTAINER" >/dev/null 2>&1
 	if docker run -d --network=none --name "$CONTAINER" -v "/srv/usbshare/$NAME:/data:rslave" busybox sleep 1d >/dev/null 2>&1; then
 		CONTAINER_RUNNING=1
-		check "container sees the device" container_has_device
-		STARTED=$(docker inspect -f '{{.State.StartedAt}}' "$CONTAINER")
+		check "container (started with the device plugged in) sees it" container_has_device
+		STARTED=$(started)
 	fi
 else
 	echo "   (no Docker with a busybox image: container checks skipped)"
 fi
 
-echo "== Eject and Reattach"
+echo "== Eject and Mount"
 check "eject" omv-usbshare eject "$KNAME"
 check "ejected: not mounted" sh -c "! findmnt -rn -S /dev/$KNAME"
 check "ejected: kept folder stays, locked" sh -c "[ -d /srv/usbshare/$NAME ] && lsattr -d /srv/usbshare/$NAME | grep -q '^....i'"
-check "ejected: offered for Reattach" sh -c "omv-usbshare list | jq -e '.[] | select(.key == \"$KEY\") | .reattachable'"
+check "ejected: offered for Mount" sh -c "omv-usbshare list | jq -e '.[] | select(.key == \"$KEY\") | .reattachable'"
 if [ "$CONTAINER_RUNNING" = 1 ]; then
+	# Its bind was the device itself: it held it, so it was restarted.
+	check "container that held the device was restarted" wait_for 30 sh -c "[ \"\$(docker inspect -f '{{.State.StartedAt}}' $CONTAINER)\" != '$STARTED' ]"
 	if container_has_device; then fail "container lost the device"; else pass "container lost the device"; fi
+	STARTED=$(started)
 fi
-check "reattach" omv-usbshare reattach "$KEY"
+check "mount" omv-usbshare reattach "$KEY"
 KNAME=$(field kname)
-check "reattached: mounted" mountpoint -q "/srv/usbshare/$NAME"
+check "mounted again" mountpoint -q "/srv/usbshare/$NAME"
 if [ "$CONTAINER_RUNNING" = 1 ]; then
+	# Now its bind is the empty folder: the device comes and goes by
+	# propagation (rslave), no restart.
 	check "container got the device back (rslave)" wait_for 10 container_has_device
-	sleep 5
-	check "rslave container was not restarted" \
-		sh -c "[ \"\$(docker inspect -f '{{.State.StartedAt}}' $CONTAINER)\" = '$STARTED' ]"
+	check "eject again" omv-usbshare eject "$KNAME"
+	check "container lost the device again" wait_for 10 sh -c "! docker exec $CONTAINER awk -v d=/dev/$KNAME '\$2 == \"/data\" { s = \$1 } END { exit s != d }' /proc/mounts"
+	check "mount again" omv-usbshare reattach "$KEY"
+	KNAME=$(field kname)
+	check "container got the device back again" wait_for 10 container_has_device
+	wait_for 60 plugin_idle
+	check "rslave container was not restarted by eject and mount" sh -c "[ \"\$(docker inspect -f '{{.State.StartedAt}}' $CONTAINER)\" = '$STARTED' ]"
 fi
 
 echo "== Release"

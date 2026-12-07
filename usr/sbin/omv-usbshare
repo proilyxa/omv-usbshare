@@ -482,25 +482,28 @@ containers_refresh() {
 	command -v docker >/dev/null || command -v podman >/dev/null || return 0
 	systemd-run --no-block --quiet --collect --setenv=OMV_USBSHARE_UNIT=1 \
 		--unit="omv-usbshare-refresh-$$-$RANDOM" \
-		/usr/sbin/omv-usbshare containers "$1" "$2" >/dev/null 2>&1 || true
+		/usr/sbin/omv-usbshare containers "$1" "$2" "${3:-}" >/dev/null 2>&1 || true
 }
 
 # Restart running Docker and Podman (rootful) containers that do not see the
 # change of a device folder by mount propagation:
 # - bound to the folder of the device (or a path below it, in /srv/usbshare
-#   or /srv/usbshare-net) without rslave/rshared: "gone" (they would hold the
-#   gone file system) and "back" (they would keep the empty folder). With
-#   rslave/rshared the change reaches them by itself, and a restart would
-#   only cut off a write in progress;
+#   or /srv/usbshare-net): "gone", those that still have the device mounted
+#   ($3, its major:minor): started while it was plugged in, their bind is
+#   the device itself and no propagation takes it away; started while it was
+#   away (rslave), it went by itself and a restart would only cut off a
+#   write in progress. "back", those without rslave/rshared (they keep the
+#   empty folder);
 # - bound to a root (/srv/usbshare, /srv/usbshare-net) without
 #   rslave/rshared: only with the setting "Restart containers without
 #   rslave" (a restart cuts off a write in progress to another device);
 #   such a container sees a device mounted after it started as an empty
 #   folder (the File Browser plugin binds a shared folder this way).
 # Binds of /srv or / are left alone (monitoring containers bind them).
-#   $1 folder (/srv/usbshare/<name>), $2 gone|back.
+#   $1 folder (/srv/usbshare/<name>), $2 gone|back, $3 (gone) the device's
+#   major:minor.
 do_containers() {
-	local dir=$1 event=$2 engine ids id unit seen=" "
+	local dir=$1 event=$2 majmin=${3:-} engine ids id unit pid seen=" "
 	for engine in docker podman; do
 		command -v "$engine" >/dev/null || continue
 		ids=$(timeout 10 "$engine" ps -q 2>/dev/null) || continue
@@ -515,7 +518,7 @@ do_containers() {
 					slave = (m[3] ~ /^r?(slave|shared)$/)
 					sub(/\/+$/, "", m[2])
 					if (m[2] == dir || index(m[2], dir "/") == 1 || m[2] == ndir || index(m[2], ndir "/") == 1) {
-						if (slave) continue
+						if (event == "back" && slave) continue
 					} else if (m[2] == base || m[2] == net) {
 						if (slave || roots != 1) continue
 					} else continue
@@ -530,6 +533,14 @@ do_containers() {
 			case $id in '' | *[!0-9a-f]*) continue ;; esac
 			case $seen in *" $id "*) continue ;; esac
 			seen="$seen$id "
+			# Gone: only a container that still has the device mounted.
+			if [ "$event" = gone ] && [ -n "$majmin" ]; then
+				pid=$(timeout 10 "$engine" inspect -f '{{.State.Pid}}' "$id" 2>/dev/null)
+				case $pid in '' | 0 | *[!0-9]*) ;; *)
+					awk -v d="$majmin" '$3 == d { f = 1 } END { exit !f }' "/proc/$pid/mountinfo" 2>/dev/null || continue
+					;;
+				esac
+			fi
 			restart_request "$engine" "$id" "$unit"
 		done
 	done
@@ -717,9 +728,12 @@ do_mount() {
 # Unmount a shared file system. Without --force nothing changes when it is
 # in use (over the network or on the server).
 do_umount() {
-	local kname=$1 force=${2:-} dir
+	local kname=$1 force=${2:-} dir majmin
 	state_read "$kname" || return 0
 	dir="$BASE/$S_NAME"
+	# The device number, to find the containers that still hold it after the
+	# unmount.
+	majmin=$(findmnt -nro MAJ:MIN --mountpoint "$dir" 2>/dev/null | head -n1)
 	if ! smb_hide "$S_NAME" "$force"; then
 		log "${S_NAME}: in use over the network, not unmounted"
 		return 1
@@ -739,7 +753,7 @@ do_umount() {
 	log "$kname: unmounted from $dir"
 	if [ -n "$S_KEY" ] && [ "$(registry_field "$S_KEY" keep)" = true ] && [ "$(registry_field "$S_KEY" name)" = "$S_NAME" ]; then
 		slot_lock "$S_NAME"
-		containers_refresh "$dir" gone
+		containers_refresh "$dir" gone "$majmin"
 	else
 		folder_remove "$BASE" "$S_NAME"
 	fi
@@ -1391,13 +1405,13 @@ case "${1:-}" in
 	scan) do_scan ;;
 	remount) do_remount ;;
 	release) do_release ;;
-	containers) do_containers "${2:?}" "${3:?}" ;;
+	containers) do_containers "${2:?}" "${3:?}" "${4:-}" ;;
 	nfssync) nfs_sync ;;
 	media) do_media "${2:?}" ;;
 	media-event) do_media_event "${2:?}" ;;
 	restart) do_restart "${2:?}" "${3:?}" "${4:-}" ;;
 	*)
-		echo "usage: omv-usbshare mount|umount|cleanup|eject|free <kname> | reattach|forget <key> | rename <key> <name> | keep|smb <key> on|off | list | scan | remount | release | containers <dir> gone|back | nfssync | media|media-event <disk> | restart docker|podman <id> [<unit>]" >&2
+		echo "usage: omv-usbshare mount|umount|cleanup|eject|free <kname> | reattach|forget <key> | rename <key> <name> | keep|smb <key> on|off | list | scan | remount | release | containers <dir> gone|back [<maj:min>] | nfssync | media|media-event <disk> | restart docker|podman <id> [<unit>]" >&2
 		exit 2
 		;;
 esac

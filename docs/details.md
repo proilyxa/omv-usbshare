@@ -81,7 +81,7 @@ volumes:
 ```
 
 - **While the device is away**, the folder stays empty and protected (mode `000`, immutable).
-- **Pulled out:** containers with `rslave` lose it by themselves; Docker and rootful Podman containers binding this folder without it are restarted in the background, otherwise they would hold the gone file system.
+- **Pulled out:** a container started while the device was away (`rslave`) loses it by itself. One started while it was plugged in still holds it (its bind is the device itself), and so does one without `rslave`: those Docker and rootful Podman containers are restarted in the background.
 - **Plugged in:** containers with `rslave` see it by themselves, the others are restarted.
 
 All devices at once: `- /srv/usbshare:/usb:rslave`, inside `/usb/usb1`, ... No restarts needed.

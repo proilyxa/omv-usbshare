@@ -124,6 +124,7 @@ Storage -> USB Share:
 ![Devices](images/devices.jpg)
 ![Edit](images/edit.jpg)
 ![Eject](images/eject.jpg)
+![Unmount](images/unmount.jpg)
 ![Settings](images/settings.jpg)
 
 - **Devices**: devices plugged in and (with "Show unplugged devices") the remembered ones.

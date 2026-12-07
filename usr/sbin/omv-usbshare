@@ -607,7 +607,7 @@ do_mount() {
 	is_usb "$dev" || return 0
 	[ "$(prop "$dev" ID_FS_USAGE)" = filesystem ] || return 0
 	if disk_released "$(disk_of "$kname")"; then
-		log "$kname: released, not mounted (plug it in again or press Reattach)"
+		log "$kname: unmounted with \"keep connected\", not mounted (plug it in again or press Mount)"
 		return 0
 	fi
 	# A card replaced in a reader while the old one (without a partition
@@ -973,7 +973,7 @@ do_free() {
 	disk_unmount "$disk" released || return 1
 	mkdir -p "$STATE/free"
 	printf '%s\n%s' "$(cat "/sys/block/$disk/diskseq" 2>/dev/null)" "$DISK_KEYS" >"$STATE/free/$disk"
-	log "$disk: released, left alone until it is plugged in again or reattached"
+	log "$disk: unmounted, kept connected and left alone until it is plugged in again or mounted with Mount"
 }
 
 # The ejected-record file listing this key whose USB device is still
@@ -1037,7 +1037,7 @@ do_reattach() {
 		return 0
 	fi
 	file=$(ejected_record "$key") || {
-		log "${name:-$key}: not ejected or pulled out, plug it in"
+		log "${name:-$key}: not ejected or unmounted, or pulled out: plug it in"
 		return 1
 	}
 	path=$(sed -n 1p "$file")
@@ -1318,7 +1318,7 @@ do_scan() {
 		for dev in $(lsblk -lnpo NAME "/dev/${file##*/}" 2>/dev/null); do
 			if managed_by_omv "$dev" "$(prop "$dev" ID_FS_UUID)"; then
 				rm -f "$file"
-				log "${file##*/}: used by openmediavault now, no longer released"
+				log "${file##*/}: used by openmediavault now (it was unmounted and kept connected)"
 				break
 			fi
 		done

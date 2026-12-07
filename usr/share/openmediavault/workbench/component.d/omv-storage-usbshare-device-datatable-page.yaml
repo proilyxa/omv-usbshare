@@ -102,7 +102,7 @@ data:
     actions:
       - type: iconButton
         icon: "mdi:eject"
-        tooltip: _("Eject")
+        tooltip: _("Eject, to unplug it")
         enabledConstraints:
           minSelected: 1
           maxSelected: 1
@@ -112,7 +112,7 @@ data:
                 prop: connected
         confirmationDialogConfig:
           template: confirmation
-          message: _("Do you really want to eject this device? All its file systems are unmounted, a hard disk spins down, and the device can be removed afterwards. To use it again, plug it in again or press Reattach while it is still plugged in.")
+          message: _("Do you really want to eject this device? All its file systems are unmounted, a hard disk spins down, and the device can be removed afterwards. To use it again, plug it in again or press Mount while it is still plugged in.")
         execute:
           type: request
           request:
@@ -122,8 +122,8 @@ data:
             params:
               kname: "{{ _selected[0].kname }}"
       - type: iconButton
-        icon: "mdi:link-variant-off"
-        tooltip: _("Release")
+        icon: "mdi:harddisk-remove"
+        tooltip: _("Unmount, keep it connected")
         enabledConstraints:
           minSelected: 1
           maxSelected: 1
@@ -133,18 +133,18 @@ data:
                 prop: connected
         confirmationDialogConfig:
           template: confirmation
-          message: _("Release this device? Its file systems are unmounted and the plugin leaves the device alone while it stays plugged in, so it can be added in File Systems, wiped, formatted or checked. It is mounted again when it is plugged in again or with Reattach.")
+          message: _("Unmount this device and keep it connected? Its file systems are unmounted and the plugin leaves the device alone while it stays plugged in, so it can be added in File Systems, wiped, formatted or checked. It is mounted again when it is plugged in again or with Mount.")
         execute:
           type: request
           request:
             service: UsbShare
             method: free
-            progressMessage: _("Releasing the device ...")
+            progressMessage: _("Unmounting the device ...")
             params:
               kname: "{{ _selected[0].kname }}"
       - type: iconButton
-        icon: "mdi:usb-flash-drive"
-        tooltip: _("Reattach")
+        icon: "mdi:harddisk-plus"
+        tooltip: _("Mount")
         enabledConstraints:
           minSelected: 1
           maxSelected: 1
@@ -157,7 +157,7 @@ data:
           request:
             service: UsbShare
             method: reattach
-            progressMessage: _("Reattaching the device, a disk may take a few seconds to spin up ...")
+            progressMessage: _("Mounting the device, a disk may take a few seconds to spin up ...")
             params:
               key: "{{ _selected[0].key }}"
       - type: iconButton

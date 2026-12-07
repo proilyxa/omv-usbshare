@@ -4,7 +4,7 @@ A plugin for openmediavault 8 that works like the USB shares of a Synology NAS: 
 memory card and it appears as a folder in the shared folder `usbshare`, ready for SMB, NFS and containers.
 
 - The same device always gets the same folder: `usb1`, `usb2`, ... or its label.
-- Eject in the web interface unmounts it safely; a hard disk spins down. Reattach brings it back without unplugging.
+- Eject in the web interface unmounts it safely; a hard disk spins down. Mount brings it back without unplugging.
 - Each device can be hidden from the network or passed to a Docker or Podman container.
 - Removing the plugin leaves the system as it was.
 
@@ -57,10 +57,10 @@ the shared folder `usbshare`) sees a device plugged in later as an empty folder.
 yourself, or turn on "Restart containers without rslave" in Settings: it then restarts them when a device is
 mounted, which cuts off a write in progress in them.
 
-**Eject** before pulling a device out. If a file is still open, Eject refuses. **Release** unmounts a device and
-leaves it plugged in and alone, to add it in File Systems, wipe or format it in Disks, or check it (`e2fsck`,
-`ntfsfix`); plugging it in again or **Reattach** brings it back. A USB Backup job does not need it: creating the
-job releases the device by itself.
+**Eject** before pulling a device out (a hard disk spins down); if a file is still open, Eject refuses.
+**Unmount** keeps the device connected and left alone instead, to add it in File Systems, wipe or format it in
+Disks, or check it (`e2fsck`, `ntfsfix`). **Mount** brings back an ejected or unmounted device that is still
+plugged in. A USB Backup job needs neither: creating the job releases the device by itself.
 
 FAT, exFAT, NTFS and ext4 are mounted by default; other file systems with "Other file systems" in Settings.
 

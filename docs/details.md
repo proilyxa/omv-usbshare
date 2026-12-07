@@ -23,7 +23,8 @@ plugged in  - udev (90-openmediavault-usbshare.rules, driver usb-storage or uas)
                                            -> bind to /srv/usbshare-net/usb1   (shared folder usbshare: SMB, NFS)
 pulled out  - the unit stops -> unmount; ExecStopPost removes what an interrupted mount left
 Eject       - unmount every partition of the disk (all or nothing), spin a hard disk down, detach the disk
-Reattach    - a disk ejected but still plugged in: reconnect the USB device (or rescan its SCSI host)
+Unmount     - unmount all partitions of the disk (all or nothing), keep it connected and leave it alone
+Mount       - a disk ejected or unmounted but still plugged in: reconnect the USB device (or rescan its SCSI host)
 card        - the kernel polls the card reader (2 s) - udev change - openmediavault-usbshare-media@sdb.service
               + unmount the card taken out or replaced, read the partition table again, mount the new card
 ```
@@ -101,7 +102,7 @@ release it); if something still holds it, nothing is detached, everything is mou
 Without "Keep folder when unplugged" the folder of an absent device disappears, and a container bound to it does not start
 (the engine cannot create it in the immutable root). This protects the system disk.
 
-## Eject, Release and Reattach
+## Eject, Unmount and Mount
 
 - **All or nothing.** If a partition is in use (on the server or over the network), Eject refuses and the partitions already unmounted are mounted again.
 - **A hard disk spins down.**
@@ -110,8 +111,8 @@ Without "Keep folder when unplugged" the folder of an absent device disappears, 
   3. A bridge without ATA pass-through gets `manage_system_start_stop` instead.
 
   SSDs and sticks are left alone. Tested with an HGST disk in a Ugreen enclosure: the bridge ignores SCSI START STOP and executes ATA STANDBY.
-- **Release** unmounts every file system of the disk (all or nothing, like Eject) and leaves the disk plugged in and alone: openmediavault offers it in File Systems then, and it can be wiped or formatted in Disks or checked (`e2fsck`, `ntfsfix` for an NTFS that only mounts read-only). The mark lasts until the disk is plugged in again (the kernel's `diskseq` changes) or reattached. When openmediavault starts using the disk (File Systems, a USB Backup job), the mark is dropped; when openmediavault lets it go, the plugin mounts it again.
-- **Reattach** is available while the device is still plugged in (for a released disk it just mounts it again).
+- **Unmount** ("keep it connected", command `free`) unmounts every file system of the disk (all or nothing, like Eject) and leaves the disk plugged in and alone: openmediavault offers it in File Systems then, and it can be wiped or formatted in Disks or checked (`e2fsck`, `ntfsfix` for an NTFS that only mounts read-only). The mark lasts until the disk is plugged in again (the kernel's `diskseq` changes) or reattached. When openmediavault starts using the disk (File Systems, a USB Backup job), the mark is dropped; when openmediavault lets it go, the plugin mounts it again.
+- **Mount** (command `reattach`) is available while an ejected or unmounted device is still plugged in (an unmounted one is just mounted again).
   - A USB device that carries only this disk is reconnected: this resets the bridge and wakes a spun-down disk, about 5 seconds.
   - In a dock with several disks only the SCSI host is rescanned, so the other disks are not touched; waits up to 90 seconds.
   - A failed attempt can be repeated.
@@ -127,7 +128,7 @@ Storage -> USB Share:
 
 - **Devices**: devices plugged in and (with "Show unplugged devices") the remembered ones.
   - Columns: folder, path (tooltip and copy button), mounted, keep folder, network, file system, model, size, free. The column menu adds device, label, used, read-only, last seen.
-  - Buttons: Eject, Release, Reattach, Edit (folder name, "Keep folder when unplugged", "Visible on the network"), Forget (unplugged devices).
+  - Buttons: Eject, Unmount, Mount, Edit (folder name, "Keep folder when unplugged", "Visible on the network"), Forget (unplugged devices).
 - **Settings**, applied with Apply:
   - "Enabled": on; turning it off unmounts everything;
   - "Folder names": numbers or labels;
@@ -191,8 +192,8 @@ Pages), `apt/publish.sh`, signed with the key in the secret `APT_SIGNING_KEY`. `
 ## Limitations
 
 - **Read-only.** HFS+, UDF and ISO 9660 are mounted read-only. APFS, LUKS and LVM are not supported.
-- **File Systems** does not offer a device the plugin has mounted: Release it first, then add it there.
-- **A device without a UUID** gets a temporary name `usb-sdX` and cannot be attached again with Reattach after Eject.
+- **File Systems** does not offer a device the plugin has mounted: Unmount it first (keep it connected), then add it there.
+- **A device without a UUID** gets a temporary name `usb-sdX` and cannot be brought back with Mount after Eject.
 - **A clone of a device** (same file system type, UUID and size) takes its pinned name if the original is not plugged in. That is how the key works: a file system is recognized by itself, not by the port or the serial number of the device, so the same stick in another card reader or enclosure gets the same folder. If its folder is kept for a container, the container gets the clone's data. The key can be forged. A clone plugged in together with the original gets a temporary name `usbN (2)`.
 - **The registry** remembers every new file system until it is forgotten.
 - **Card readers** are polled every 2 seconds (as udisks does on a desktop). A card taken out and put back faster stays mounted if it is the same file system.
@@ -234,11 +235,11 @@ NTFS).
   - refused with the EFI partition mounted by hand;
   - rollback when one of two partitions is in use;
   - the hard disk in STANDBY, the kernel does not wake it on detach;
-  - Reattach of the hard disk in 5 seconds, of a stick in 3;
+  - Mount after Eject: the hard disk in 5 seconds, a stick in 3;
   - renaming to a name in use is refused before anything changes.
 - **SMB** (smbclient, macOS, Windows 11 Pro 28000):
   - Windows: listing, writing, reading and deleting a file with a Cyrillic name on NTFS, exFAT, FAT; every volume shows its own free space;
-  - Windows: Eject refuses while a file is open and succeeds after it is closed; an ejected volume disappears from the listing and comes back after Reattach;
+  - Windows: Eject refuses while a file is open and succeeds after it is closed; an ejected volume disappears from the listing and comes back after Mount;
   - a hidden volume stays hidden after it is plugged in again and after a package upgrade;
   - writing;
   - the root of the share is not writable;
@@ -247,9 +248,9 @@ NTFS).
   - "Read-only": `NT_STATUS_MEDIA_WRITE_PROTECTED`, same mounts.
 - **NFS** (Linux client, v4.2 and v3; macOS, v4):
   - reading every file system except exFAT; writing from macOS to FAT;
-  - hiding and showing, Eject and Reattach while the export is mounted: changes are visible at once.
-- **File Browser plugin** (openmediavault-filebrowser 8.0.10, Podman quadlet) on the shared folder `usbshare`: with "Restart containers without rslave" a device plugged in or reattached appears after the plugin restarts its unit; without, it stays an empty folder until File Browser is restarted; an ejected device disappears either way.
-- **Release:** the device is offered in File Systems; `scan` keeps it released; Reattach mounts it; plugged in again it is mounted; added in File Systems, openmediavault mounts it and the mark is dropped; removed from File Systems, the plugin mounts it again.
+  - hiding and showing, Eject and Mount while the export is mounted: changes are visible at once.
+- **File Browser plugin** (openmediavault-filebrowser 8.0.10, Podman quadlet) on the shared folder `usbshare`: with "Restart containers without rslave" a device plugged in or mounted again appears after the plugin restarts its unit; without, it stays an empty folder until File Browser is restarted; an ejected device disappears either way.
+- **Unmount (keep connected):** the device is offered in File Systems; `scan` leaves it alone; Mount mounts it; plugged in again it is mounted; added in File Systems, openmediavault mounts it and the mark is dropped; removed from File Systems, the plugin mounts it again.
 - **USB Backup plugin** (openmediavault-usbbackup 8.0.3): creating a job releases the device at once; plugged in again, the job mounts it, copies and unmounts it while the plugin skips it; deleting the job brings the device back.
 - **Docker and Podman:**
   - "Keep folder when unplugged": containers restarted when the device is pulled out; on plugging in `rslave` picked it up by itself, without `rslave` the container was restarted;
@@ -259,7 +260,7 @@ NTFS).
   - Eject waits for them (14 s), and rolls back when a process keeps its own copy of the mount (`unshare -m`).
 - **Web interface in a browser:**
   - table, tooltips, copying the path;
-  - Edit, Eject, Reattach with waiting;
+  - Edit, Eject, Mount with waiting;
   - Settings, Apply;
   - no errors in the console;
   - the "Other file systems" and "SMB" checkboxes.
@@ -275,7 +276,7 @@ Not tested: rootless Podman, a real card reader (only QEMU emulation).
 
 `tests/cycle.sh --test-machine [--device-uuid UUID] <package.deb>` (as root, on a test machine only) is the
 release check: it purges the plugin, takes a snapshot, installs the package, checks the SMB and NFS shares, network
-visibility, Eject and Reattach, Release, "Keep folder when unplugged" with a Docker container and a pending setting,
+visibility, Eject and Mount, Unmount, "Keep folder when unplugged" with a Docker container and a pending setting,
 purges the plugin and compares the snapshots. It prints PASS/FAIL per check and exits 0 when all passed.
 
 `tests/usbplug <vmid> <name> in|out` on the Proxmox host plugs `/var/lib/vz/usbtest/<name>.img` into a VM as a USB

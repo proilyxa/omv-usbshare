@@ -51,29 +51,29 @@ msgstr "Только чтение"
 msgid "Last seen"
 msgstr "Последнее подключение"
 
-msgid "Eject"
-msgstr "Извлечь"
+msgid "Eject, to unplug it"
+msgstr "Извлечь, чтобы вынуть"
 
-msgid "Do you really want to eject this device? All its file systems are unmounted, a hard disk spins down, and the device can be removed afterwards. To use it again, plug it in again or press Reattach while it is still plugged in."
-msgstr "Извлечь это устройство? Все его файловые системы будут размонтированы, жёсткий диск остановится, после этого устройство можно отключить. Чтобы снова им пользоваться, подключите его заново или нажмите «Подключить снова», пока оно не вынуто."
+msgid "Do you really want to eject this device? All its file systems are unmounted, a hard disk spins down, and the device can be removed afterwards. To use it again, plug it in again or press Mount while it is still plugged in."
+msgstr "Извлечь это устройство? Все его файловые системы будут размонтированы, жёсткий диск остановится, после этого устройство можно отключить. Чтобы снова им пользоваться, подключите его заново или нажмите «Смонтировать», пока оно не вынуто."
 
 msgid "Ejecting the device ..."
 msgstr "Извлечение устройства ..."
 
-msgid "Release"
-msgstr "Освободить"
+msgid "Unmount, keep it connected"
+msgstr "Размонтировать, оставив подключённым"
 
-msgid "Release this device? Its file systems are unmounted and the plugin leaves the device alone while it stays plugged in, so it can be added in File Systems, wiped, formatted or checked. It is mounted again when it is plugged in again or with Reattach."
-msgstr "Освободить это устройство? Его файловые системы будут размонтированы, и плагин не будет трогать устройство, пока оно подключено: его можно добавить в «Файловые системы», стереть, отформатировать или проверить. Оно снова будет смонтировано после переподключения или по кнопке «Подключить снова»."
+msgid "Unmount this device and keep it connected? Its file systems are unmounted and the plugin leaves the device alone while it stays plugged in, so it can be added in File Systems, wiped, formatted or checked. It is mounted again when it is plugged in again or with Mount."
+msgstr "Размонтировать это устройство и оставить его подключённым? Его файловые системы будут размонтированы, и плагин не будет трогать устройство, пока оно подключено: его можно добавить в «Файловые системы», стереть, отформатировать или проверить. Оно снова будет смонтировано после переподключения или по кнопке «Смонтировать»."
 
-msgid "Releasing the device ..."
-msgstr "Освобождение устройства ..."
+msgid "Unmounting the device ..."
+msgstr "Размонтирование устройства ..."
 
-msgid "Reattach"
-msgstr "Подключить снова"
+msgid "Mount"
+msgstr "Смонтировать"
 
-msgid "Reattaching the device, a disk may take a few seconds to spin up ..."
-msgstr "Повторное подключение устройства, раскрутка диска может занять несколько секунд ..."
+msgid "Mounting the device, a disk may take a few seconds to spin up ..."
+msgstr "Монтирование устройства, раскрутка диска может занять несколько секунд ..."
 
 msgid "Edit"
 msgstr "Изменить"

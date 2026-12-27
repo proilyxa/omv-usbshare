@@ -48,6 +48,40 @@ class OMVRpcServiceUsbShare extends \OMV\Rpc\ServiceAbstract
     }
 
     /**
+     * Run an action on a device. The device is named (model and folder) in
+     * the result, for the notification, and in front of an error text.
+     * @param field The field that identifies the device, 'kname' or 'key'.
+     * @param value The value of this field.
+     * @param commands A list of script arguments, run one after the other.
+     * @return array The field \em title, e.g. 'Apacer AS2260 240GB (usb2)'.
+     * @throw \OMV\Exception
+     */
+    private function deviceAction($field, $value, array $commands)
+    {
+        // Before the action: afterwards the device may be gone.
+        $title = $value;
+        $cmd = new \OMV\System\Process(self::SCRIPT, "list");
+        $cmd->setRedirect2toFile("/dev/null");
+        $cmd->setQuiet(true);
+        $cmd->execute($output);
+        $devices = json_decode_safe(implode("\n", $output), true);
+        foreach (is_array($devices) ? $devices : [] as $device) {
+            if ($value === $device[$field]) {
+                $title = $device['title'];
+                break;
+            }
+        }
+        try {
+            foreach ($commands as $args) {
+                $this->script($args);
+            }
+        } catch (\OMV\Exception $e) {
+            throw new \OMV\Exception("%s: %s", $title, $e->getMessage());
+        }
+        return [ "title" => $title ];
+    }
+
+    /**
      * Get the settings.
      * @param params The method parameters.
      * @param context The context of the caller.
@@ -130,7 +164,7 @@ class OMVRpcServiceUsbShare extends \OMV\Rpc\ServiceAbstract
      * @param params An array containing the field \em kname, the kernel
      *   name of a shared file system, e.g. 'sdb1'.
      * @param context The context of the caller.
-     * @return void
+     * @return array The device, see deviceAction().
      * @throw \OMV\ExecException
      */
     public function eject($params, $context)
@@ -139,7 +173,9 @@ class OMVRpcServiceUsbShare extends \OMV\Rpc\ServiceAbstract
             "role" => OMV_ROLE_ADMINISTRATOR
         ]);
         $this->validateMethodParams($params, "rpc.usbshare.eject");
-        $this->script([ "eject", $params['kname'] ]);
+        return $this->deviceAction("kname", $params['kname'], [
+            [ "eject", $params['kname'] ]
+        ]);
     }
 
     /**
@@ -155,7 +191,9 @@ class OMVRpcServiceUsbShare extends \OMV\Rpc\ServiceAbstract
             "role" => OMV_ROLE_ADMINISTRATOR
         ]);
         $this->validateMethodParams($params, "rpc.usbshare.free");
-        $this->script([ "free", $params['kname'] ]);
+        return $this->deviceAction("kname", $params['kname'], [
+            [ "free", $params['kname'] ]
+        ]);
     }
 
     /**
@@ -165,7 +203,7 @@ class OMVRpcServiceUsbShare extends \OMV\Rpc\ServiceAbstract
      * @param params An array containing the fields \em key (file system
      *   type, UUID and size), \em name, \em keep and \em smb.
      * @param context The context of the caller.
-     * @return void
+     * @return array The device, see deviceAction().
      * @throw \OMV\ExecException
      */
     public function update($params, $context)
@@ -174,18 +212,18 @@ class OMVRpcServiceUsbShare extends \OMV\Rpc\ServiceAbstract
             "role" => OMV_ROLE_ADMINISTRATOR
         ]);
         $this->validateMethodParams($params, "rpc.usbshare.update");
-        $this->script([ "rename", $params['key'], $params['name'] ]);
-        $this->script([ "keep", $params['key'],
-            $params['keep'] ? "on" : "off" ]);
-        $this->script([ "smb", $params['key'],
-            $params['smb'] ? "on" : "off" ]);
+        return $this->deviceAction("key", $params['key'], [
+            [ "rename", $params['key'], $params['name'] ],
+            [ "keep", $params['key'], $params['keep'] ? "on" : "off" ],
+            [ "smb", $params['key'], $params['smb'] ? "on" : "off" ]
+        ]);
     }
 
     /**
      * Forget a device that is not plugged in: its folder name becomes free.
      * @param params An array containing the field \em key.
      * @param context The context of the caller.
-     * @return void
+     * @return array The device, see deviceAction().
      * @throw \OMV\ExecException
      */
     public function forget($params, $context)
@@ -194,7 +232,9 @@ class OMVRpcServiceUsbShare extends \OMV\Rpc\ServiceAbstract
             "role" => OMV_ROLE_ADMINISTRATOR
         ]);
         $this->validateMethodParams($params, "rpc.usbshare.forget");
-        $this->script([ "forget", $params['key'] ]);
+        return $this->deviceAction("key", $params['key'], [
+            [ "forget", $params['key'] ]
+        ]);
     }
 
     /**
@@ -202,7 +242,7 @@ class OMVRpcServiceUsbShare extends \OMV\Rpc\ServiceAbstract
      * mount failed (then the error says why).
      * @param params An array containing the field \em key.
      * @param context The context of the caller.
-     * @return void
+     * @return array The device, see deviceAction().
      * @throw \OMV\Exception
      */
     public function reattach($params, $context)
@@ -211,6 +251,8 @@ class OMVRpcServiceUsbShare extends \OMV\Rpc\ServiceAbstract
             "role" => OMV_ROLE_ADMINISTRATOR
         ]);
         $this->validateMethodParams($params, "rpc.usbshare.reattach");
-        $this->script([ "reattach", $params['key'] ]);
+        return $this->deviceAction("key", $params['key'], [
+            [ "reattach", $params['key'] ]
+        ]);
     }
 }

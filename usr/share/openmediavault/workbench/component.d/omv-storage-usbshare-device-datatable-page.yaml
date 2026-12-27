@@ -112,12 +112,13 @@ data:
                 prop: connected
         confirmationDialogConfig:
           template: confirmation
-          message: _("Do you really want to eject this device? All its file systems are unmounted, a hard disk spins down, and the device can be removed afterwards. To use it again, plug it in again or press Mount while it is still plugged in.")
+          message: "<strong>{{ _selected[0].title }}</strong><br><br>{{ 'Do you really want to eject this device? All its file systems are unmounted, a hard disk spins down, and the device can be removed afterwards. To use it again, plug it in again or press Mount while it is still plugged in.' | translate }}"
         execute:
           type: request
           request:
             service: UsbShare
             method: eject
+            successNotification: "{{ _response.title | safe }}: {{ 'ejected, it can be unplugged now.' | translate | safe }}"
             progressMessage: _("Ejecting the device ...")
             params:
               kname: "{{ _selected[0].kname }}"
@@ -133,12 +134,13 @@ data:
                 prop: connected
         confirmationDialogConfig:
           template: confirmation
-          message: _("Unmount this device and keep it connected? Its file systems are unmounted and the plugin leaves the device alone while it stays plugged in, so it can be added in File Systems, wiped, formatted or checked. It is mounted again when it is plugged in again or with Mount.")
+          message: "<strong>{{ _selected[0].title }}</strong><br><br>{{ 'Unmount this device and keep it connected? Its file systems are unmounted and the plugin leaves the device alone while it stays plugged in, so it can be added in File Systems, wiped, formatted or checked. It is mounted again when it is plugged in again or with Mount.' | translate }}"
         execute:
           type: request
           request:
             service: UsbShare
             method: free
+            successNotification: "{{ _response.title | safe }}: {{ 'unmounted, still connected.' | translate | safe }}"
             progressMessage: _("Unmounting the device ...")
             params:
               kname: "{{ _selected[0].kname }}"
@@ -157,6 +159,7 @@ data:
           request:
             service: UsbShare
             method: reattach
+            successNotification: "{{ _response.title | safe }}: {{ 'mounted.' | translate | safe }}"
             progressMessage: _("Mounting the device, a disk may take a few seconds to spin up ...")
             params:
               key: "{{ _selected[0].key }}"
@@ -178,6 +181,12 @@ data:
               - type: hidden
                 name: key
                 value: "{{ _selected[0].key | safe }}"
+              - type: textInput
+                name: title
+                label: _("Device")
+                value: "{{ _selected[0].title | safe }}"
+                readonly: true
+                submitValue: false
               - type: textInput
                 name: name
                 label: _("Folder name")
@@ -216,11 +225,12 @@ data:
                 prop: connected
         confirmationDialogConfig:
           template: confirmation
-          message: _("Forget this device? Its folder name becomes free; plugged in again, it gets a new one.")
+          message: "<strong>{{ _selected[0].title }}</strong><br><br>{{ 'Forget this device? Its folder name becomes free; plugged in again, it gets a new one.' | translate }}"
         execute:
           type: request
           request:
             service: UsbShare
             method: forget
+            successNotification: "{{ _response.title | safe }}: {{ 'forgotten.' | translate | safe }}"
             params:
               key: "{{ _selected[0].key }}"

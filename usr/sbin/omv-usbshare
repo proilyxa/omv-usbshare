@@ -1325,7 +1325,11 @@ do_list() {
 		  + ($pinned | map(select(.key as $k | $keys | index($k) | not))
 		             | map(. + {connected: false, pinned: true, reattachable: (.key as $k | $reattachable | index($k) != null),
 		                        kname: "", disk: "", path: ($base + "/" + .name), devicefile: "",
-		                        vendor: "", used: null, avail: null, readonly: false}))'
+		                        vendor: "", used: null, avail: null, readonly: false}))
+		# What the web interface calls the device: "Apacer AS2260 240GB (usb2)".
+		| map(. + {title: (((.model // "") | gsub("_"; " ") | gsub("^ +| +$"; "")) as $m
+		                   | (if $m != "" then $m else (.label // "") end) as $t
+		                   | if $t != "" then "\($t) (\(.name))" else .name end)})'
 }
 
 # --- card readers -------------------------------------------------------------

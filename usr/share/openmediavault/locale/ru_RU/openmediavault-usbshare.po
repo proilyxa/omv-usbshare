@@ -55,7 +55,7 @@ msgid "Eject, to unplug it"
 msgstr "Извлечь, чтобы вынуть"
 
 msgid "Do you really want to eject this device? All its file systems are unmounted, a hard disk spins down, and the device can be removed afterwards. To use it again, plug it in again or press Mount while it is still plugged in."
-msgstr "Извлечь это устройство? Все его файловые системы будут размонтированы, жёсткий диск остановится, после этого устройство можно отключить. Чтобы снова им пользоваться, подключите его заново или нажмите «Смонтировать», пока оно не вынуто."
+msgstr "Извлечь это устройство? Все его файловые системы будут размонтированы, жёсткий диск остановится, после этого устройство можно отключить. Чтобы снова им пользоваться, подключите его заново или нажмите «Монтировать», пока оно не вынуто."
 
 msgid "Ejecting the device ..."
 msgstr "Извлечение устройства ..."
@@ -64,13 +64,13 @@ msgid "Unmount, keep it connected"
 msgstr "Размонтировать, оставив подключённым"
 
 msgid "Unmount this device and keep it connected? Its file systems are unmounted and the plugin leaves the device alone while it stays plugged in, so it can be added in File Systems, wiped, formatted or checked. It is mounted again when it is plugged in again or with Mount."
-msgstr "Размонтировать это устройство и оставить его подключённым? Его файловые системы будут размонтированы, и плагин не будет трогать устройство, пока оно подключено: его можно добавить в «Файловые системы», стереть, отформатировать или проверить. Оно снова будет смонтировано после переподключения или по кнопке «Смонтировать»."
+msgstr "Размонтировать это устройство и оставить его подключённым? Его файловые системы будут размонтированы, и плагин не будет трогать устройство, пока оно подключено: его можно добавить в «Файловые системы», стереть, отформатировать или проверить. Оно снова будет смонтировано после переподключения или по кнопке «Монтировать»."
 
 msgid "Unmounting the device ..."
 msgstr "Размонтирование устройства ..."
 
 msgid "Mount"
-msgstr "Смонтировать"
+msgstr "Монтировать"
 
 msgid "Mounting the device, a disk may take a few seconds to spin up ..."
 msgstr "Монтирование устройства, раскрутка диска может занять несколько секунд ..."
@@ -107,6 +107,18 @@ msgstr "Забыть"
 
 msgid "Forget this device? Its folder name becomes free; plugged in again, it gets a new one."
 msgstr "Забыть это устройство? Имя его папки освободится; при следующем подключении оно получит новое."
+
+msgid "ejected, it can be unplugged now."
+msgstr "извлечено, можно отключать."
+
+msgid "unmounted, still connected."
+msgstr "размонтировано, осталось подключённым."
+
+msgid "mounted."
+msgstr "смонтировано."
+
+msgid "forgotten."
+msgstr "забыто."
 
 msgid "Enabled"
 msgstr "Включено"

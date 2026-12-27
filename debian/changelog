@@ -1,3 +1,11 @@
+openmediavault-usbshare (8.1.6-1) stable; urgency=low
+
+  * The confirmations of Eject, Unmount and Forget, the error messages and
+    the Edit window name the device: its model and folder. A notification
+    with the same name tells when Eject, Unmount, Mount or Forget is done.
+
+ -- proilyxa <proilyxa@users.noreply.github.com>  Mon, 28 Dec 2026 00:34:18 +0300
+
 openmediavault-usbshare (8.1.5-1) stable; urgency=low
 
   * Eject and Unmount no longer fail when the plugin looks for devices at the

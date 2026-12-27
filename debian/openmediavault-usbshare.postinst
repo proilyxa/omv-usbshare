@@ -10,10 +10,36 @@ set -e
 SHAREDFOLDER_UUID="96ae8043-ef35-46a0-8eba-d43e64a0984f"
 # A hidden mount point of the root file system owned by this plugin, the
 # same kind of entry openmediavault-sharerootfs creates (with its own UUID).
+# Made only when there is no entry of the root file system yet.
 MNTENT_UUID="647ead17-6293-4d68-bae5-0cc41b1c947c"
 VIEW_RELDIR="srv/usbshare-net/"
 
+# The mount point of the root file system somebody else made (the
+# openmediavault-sharerootfs plugin), if any. File Systems lists every entry,
+# also a hidden one: with a second entry the system disk is there twice.
+other_root_mntent() {
+	xmlstarlet sel -t -m "/config/system/fstab/mntent[dir='/' and uuid!='${MNTENT_UUID}']" \
+		-v uuid -n "${OMV_CONFIG_FILE}" 2>/dev/null | head -n1
+}
+
+# Shared folders on the entry of this plugin move to the other one (the same
+# file system, the same paths), then the entry of this plugin goes.
+drop_own_mntent() {
+	omv_config_exists "/config/system/fstab/mntent[uuid='${MNTENT_UUID}']" || return 0
+	if omv_config_exists "//mntentref[.='${MNTENT_UUID}']"; then
+		omv_config_update "//mntentref[.='${MNTENT_UUID}']" "$1"
+	fi
+	omv_config_delete "/config/system/fstab/mntent[uuid='${MNTENT_UUID}']"
+}
+
 create_mntent() {
+	ROOT_MNTENT=$(other_root_mntent)
+	if [ -n "${ROOT_MNTENT}" ]; then
+		# Up to 8.1.2 this plugin always made its own.
+		drop_own_mntent "${ROOT_MNTENT}"
+		return 0
+	fi
+	ROOT_MNTENT=${MNTENT_UUID}
 	omv_config_exists "/config/system/fstab/mntent[uuid='${MNTENT_UUID}']" && return 0
 	mntent=$(salt-call --local --retcode-passthrough --no-color \
 		--out=json mount.fstab | jq --compact-output '.[] | .["/"]')
@@ -51,7 +77,7 @@ create_sharedfolder() {
 	object="<uuid>${SHAREDFOLDER_UUID}</uuid>"
 	object="${object}<name>${name}</name>"
 	object="${object}<comment>USB devices (openmediavault-usbshare). Recursive permission changes also apply to files on ext4 devices.</comment>"
-	object="${object}<mntentref>${MNTENT_UUID}</mntentref>"
+	object="${object}<mntentref>${ROOT_MNTENT}</mntentref>"
 	object="${object}<reldirpath>${VIEW_RELDIR}</reldirpath>"
 	object="${object}<privileges></privileges>"
 	omv_config_add_node_data "/config/system/shares" "sharedfolder" "${object}"

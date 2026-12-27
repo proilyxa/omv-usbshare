@@ -143,7 +143,7 @@ Storage -> USB Share:
 
 Depends on `jq`, `udev`, `e2fsprogs`, `smartmontools`. `postinst` creates a hidden mount point of `/` (UUID
 `647ead17-6293-4d68-bae5-0cc41b1c947c`, the same kind of entry `openmediavault-sharerootfs` makes, with its own
-UUID) and the shared folder `usbshare` (`/srv/usbshare-net`, UUID `96ae8043-ef35-46a0-8eba-d43e64a0984f`), and
+UUID; if there is a mount point of `/` already, that one is used) and the shared folder `usbshare` (`/srv/usbshare-net`, UUID `96ae8043-ef35-46a0-8eba-d43e64a0984f`), and
 mounts the devices already plugged in. For the network, once: Services -> SMB/CIFS -> enable, Shares -> a share
 on `usbshare`; NFS -> enable, Shares -> a share on `usbshare`; Apply.
 
@@ -193,6 +193,7 @@ Pages), `apt/publish.sh`, signed with the key in the secret `APT_SIGNING_KEY`. `
 ## Limitations
 
 - **Read-only.** HFS+, UDF and ISO 9660 are mounted read-only. APFS, LUKS and LVM are not supported.
+- **The system disk in File Systems.** openmediavault lists the mount point of `/` there. If `openmediavault-sharerootfs` is installed after this plugin, the disk is listed twice until this plugin is updated or reinstalled.
 - **File Systems** does not offer a device the plugin has mounted: Unmount it first (keep it connected), then add it there.
 - **A device without a UUID** gets a temporary name `usb-sdX` and cannot be brought back with Mount after Eject.
 - **A clone of a device** (same file system type, UUID and size) takes its pinned name if the original is not plugged in. That is how the key works: a file system is recognized by itself, not by the port or the serial number of the device, so the same stick in another card reader or enclosure gets the same folder. If its folder is kept for a container, the container gets the clone's data. The key can be forged. A clone plugged in together with the original gets a temporary name `usbN (2)`.
@@ -270,6 +271,11 @@ NTFS).
   - `remove` and installing again; upgrading in place;
   - `purge`: snapshots identical;
   - lintian clean.
+
+8.1.3 (2026-12-27): only its change, the mount point of `/`, in a container with openmediavault 8.9.6 and
+openmediavault-sharerootfs 8.0.1 (no systemd, no USB devices, the device of `/` simulated): installation with and without
+sharerootfs, an update from 8.1.2 with the duplicate and another shared folder on it, reinstallation, `purge` in both
+orders; the openmediavault configuration is as before afterwards.
 
 Not tested: rootless Podman, a real card reader (only QEMU emulation).
 

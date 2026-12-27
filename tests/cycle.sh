@@ -133,6 +133,8 @@ sharedfolder_ok() {
 	rpc ShareMgmt get "{\"uuid\":\"$SHAREDFOLDER_UUID\"}" | jq -e '.reldirpath == "srv/usbshare-net/"'
 }
 check "shared folder usbshare points to /srv/usbshare-net" sharedfolder_ok
+check "one mount point of / in File Systems" \
+	sh -c "omv-confdbadm read conf.system.filesystem.mountpoint | jq -e '[.[] | select(.dir == \"/\")] | length == 1'"
 check "devices mounted" wait_for 30 sh -c 'omv-usbshare list | jq -e "any(.[]; .connected)"'
 if [ -z "$UUID" ]; then
 	UUID=$(list | jq -r '[.[] | select(.connected and .key != "")][0].key | split(":")[1]')

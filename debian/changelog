@@ -1,3 +1,13 @@
+openmediavault-usbshare (8.1.3-1) stable; urgency=low
+
+  * The system disk is no longer listed twice in File Systems when
+    openmediavault-sharerootfs is installed: its mount point of the root file
+    system is used instead of a second one. An update removes a duplicate made
+    by an earlier version; shared folders on it are kept.
+  * Removing the plugin (purge) no longer leaves such a duplicate behind.
+
+ -- proilyxa <proilyxa@users.noreply.github.com>  Sun, 27 Dec 2026 19:58:37 +0300
+
 openmediavault-usbshare (8.1.2-1) stable; urgency=low
 
   * When a kept device goes away, only containers that still hold it are

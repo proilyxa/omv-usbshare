@@ -128,6 +128,33 @@ locked() {
 	) 9>"$LIB/.$lock.lock"
 }
 
+# Run "$@" while no other operation on the devices runs: a scan that finds a
+# device just unmounted by "eject" would mount it again. The share units
+# (mount, umount) must not take this lock, the operations wait for them.
+# Order of the locks: this one, "net", then "fs" or "registry".
+operation() {
+	mkdir -p "$LIB"
+	(
+		# The package removal goes on in any case.
+		flock -w 100 8 || [ "$1" = do_release ] || {
+			log "another operation on the USB devices is still running, try again later"
+			exit 1
+		}
+		"$@"
+	) 8>"$LIB/.operation.lock"
+}
+
+# Run "$@" holding the lock "net": the binds in the network view and below
+# /export and the NFS exports. May be nested.
+net_locked() {
+	if [ -n "${NET_LOCKED:-}" ]; then
+		"$@"
+	else
+		local NET_LOCKED=1
+		locked net "$@"
+	fi
+}
+
 # --- the immutable roots -------------------------------------------------------
 
 root_ensure() {
@@ -322,6 +349,10 @@ smb_visible() {
 }
 
 smb_show() {
+	net_locked smb_show_unlocked "$@"
+}
+
+smb_show_unlocked() {
 	local src="$BASE/$1" dst="$NETVIEW/$1"
 	mountpoint -q "$src" || return 0
 	if ! mountpoint -q "$dst"; then
@@ -334,6 +365,10 @@ smb_show() {
 # $2 --force: a folder in use (an open file over SMB) goes lazily; without,
 # a folder in use stays and the call fails.
 smb_hide() {
+	net_locked smb_hide_unlocked "$@"
+}
+
+smb_hide_unlocked() {
 	local dst="$NETVIEW/$1" expdir
 	# nfsd holds an exported folder: unexport it first, then its copies below
 	# /export go.
@@ -393,6 +428,10 @@ nfs_fsid() {
 # Rewrite the device exports; $1: a folder name to leave out (about to be
 # hidden or unmounted).
 nfs_sync() {
+	net_locked nfs_sync_unlocked "$@"
+}
+
+nfs_sync_unlocked() {
 	local skip=${1:-} shares mounts new file name key expdir line client opts
 	command -v exportfs >/dev/null || return 0
 	new=""
@@ -796,6 +835,11 @@ do_umount() {
 		fi
 	fi
 	rm -f "$STATE/$kname"
+	# Bound for the network again in the meantime: without the state file
+	# nothing does that any more.
+	if [ -n "$(findmnt --noheadings --output TARGET --source "/dev/$kname" 2>/dev/null)" ]; then
+		smb_hide "$S_NAME" --force
+	fi
 	log "$kname: unmounted from $dir"
 	if [ -n "$S_KEY" ] && [ "$(registry_field "$S_KEY" keep)" = true ] && [ "$(registry_field "$S_KEY" name)" = "$S_NAME" ]; then
 		slot_lock "$S_NAME"
@@ -926,13 +970,22 @@ disk_mounted_in_namespaces() {
 	printf '%s' "${out# }"
 }
 
+# True while the kernel still has a file system of the disk open. After a lazy
+# unmount (hidden from the network with a file open) it is in no mount
+# table, but writes to the disk until the last file is closed. An exclusive
+# open fails then, for the disk also because of its partitions.
+disk_busy() {
+	[ -b "/dev/$1" ] || return 1
+	perl -e 'use Fcntl; use Errno; exit(sysopen(my $d, $ARGV[0], O_RDONLY | O_EXCL) || !$!{EBUSY} ? 1 : 0)' "/dev/$1"
+}
+
 # Unmount every file system of the disk that this plugin mounted, all or
 # nothing: one in use stops it and the ones already unmounted are mounted
 # again. Then wait until no mount namespace has the disk (containers bound
 # without rslave let go when they are restarted). Sets DISK_KEYS (one key
 # per line). $2: what is done, for the log ("ejected").
 disk_unmount() {
-	local disk=$1 what=$2 file part key parts="" done_parts="" p i holders=""
+	local disk=$1 what=$2 file part key parts="" done_parts="" p i holders="" busy=""
 	DISK_KEYS=""
 	for file in "$STATE"/*; do
 		[ -f "$file" ] || continue
@@ -956,14 +1009,20 @@ disk_unmount() {
 	done
 	for i in $(seq 30); do
 		holders=$(disk_mounted_in_namespaces "$disk")
-		[ -z "$holders" ] && break
+		busy=""
+		[ -z "$holders" ] && disk_busy "$disk" && busy=1
+		[ -z "$holders$busy" ] && break
 		sleep 1
 	done
-	if [ -n "$holders" ]; then
+	if [ -n "$holders$busy" ]; then
 		for p in $done_parts; do
 			systemctl restart "$UNIT@$p.service"
 		done
-		log "$disk: still mounted by $holders after 30 seconds (a container?), not $what"
+		if [ -n "$holders" ]; then
+			log "$disk: still mounted by $holders after 30 seconds (a container?), not $what"
+		else
+			log "$disk: a file is still open after 30 seconds (over the network?), not $what"
+		fi
 		return 1
 	fi
 	return 0
@@ -1370,6 +1429,29 @@ media_check() {
 	return 0
 }
 
+# Binds of devices in the network view and below /export that are not shared
+# any more (left by versions before 8.1.5 or a crash), also several on top of
+# each other: they keep the device from being mounted.
+leftovers_remove() {
+	local root dir name file i
+	while IFS= read -r root; do
+		[ -n "$root" ] || continue
+		for dir in "$root"/*; do
+			mountpoint -q "$dir" || continue
+			name=${dir##*/}
+			for file in "$STATE"/*; do
+				[ -f "$file" ] && [ "$(sed -n 1p "$file")" = "$name" ] && continue 2
+			done
+			nfs_sync "$name"
+			for i in $(seq 10); do
+				umount "$dir" 2>/dev/null || umount --lazy "$dir"
+				mountpoint -q "$dir" || break
+			done
+			log "$name: removed a mount left at $dir"
+		done
+	done < <(nfs_export_dirs; printf '%s\n' "$NETVIEW")
+}
+
 do_scan() {
 	local dev kname file dir
 	locked fs root_ensure "$BASE"
@@ -1414,6 +1496,7 @@ do_scan() {
 			smb_hide "$(sed -n 1p "$file")"
 		fi
 	done
+	net_locked leftovers_remove
 	for dir in "$NETVIEW"/*; do
 		[ -e "$dir" ] || [ -L "$dir" ] || continue
 		mountpoint -q "$dir" || folder_remove "$NETVIEW" "${dir##*/}"
@@ -1458,17 +1541,17 @@ case "${1:-}" in
 	mount) do_mount "${2:?}" ;;
 	umount) do_umount "${2:?}" "${3:-}" ;;
 	cleanup) do_cleanup "${2:?}" ;;
-	eject) do_eject "${2:?}" ;;
+	eject) operation do_eject "${2:?}" ;;
 	reattach) do_reattach "${2:?}" ;;
-	free) do_free "${2:?}" ;;
-	rename) do_rename "${2:?}" "${3:?}" ;;
+	free) operation do_free "${2:?}" ;;
+	rename) operation do_rename "${2:?}" "${3:?}" ;;
 	keep) do_keep "${2:?}" "${3:-}" ;;
-	smb) do_smb "${2:?}" "${3:-}" ;;
+	smb) operation do_smb "${2:?}" "${3:-}" ;;
 	forget) do_forget "${2:?}" ;;
 	list) do_list ;;
-	scan) do_scan ;;
+	scan) operation do_scan ;;
 	remount) do_remount ;;
-	release) do_release ;;
+	release) operation do_release ;;
 	containers) do_containers "${2:?}" "${3:?}" "${4:-}" ;;
 	nfssync) nfs_sync ;;
 	media) do_media "${2:?}" ;;

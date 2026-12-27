@@ -247,6 +247,32 @@ if [ "$CONTAINER_RUNNING" = 1 ]; then
 	check "rslave container was not restarted by eject and mount" sh -c "[ \"\$(docker inspect -f '{{.State.StartedAt}}' $CONTAINER)\" = '$STARTED' ]"
 fi
 
+echo "== Eject while a scan runs"
+for delay in 0.2 0.4 0.5 0.6 0.8; do
+	KNAME=$(field kname)
+	omv-usbshare scan >/dev/null 2>&1 &
+	sleep "$delay"
+	check "eject $delay s after the start of a scan" omv-usbshare eject "$KNAME"
+	wait
+	check "not mounted anywhere" sh -c "! findmnt -rn -o TARGET | grep -q '/$NAME\$'"
+	check "mounted again" omv-usbshare reattach "$KEY"
+done
+
+echo "== Eject with a file still open after hiding"
+KNAME=$(field kname)
+READONLY_BEFORE=$(field readonly)
+exec 7<"/srv/usbshare-net/$NAME"
+omv-usbshare smb "$KEY" off >/dev/null 2>&1
+omv-usbshare eject "$KNAME" >/dev/null 2>&1 7<&- &
+EJECT=$!
+sleep 4
+check "eject waits, the disk is still there" sh -c "[ -b /dev/$KNAME ] && kill -0 $EJECT"
+exec 7<&-
+check "ejected once the file is closed" wait "$EJECT"
+check "mount" omv-usbshare reattach "$KEY"
+omv-usbshare smb "$KEY" on >/dev/null 2>&1
+check "as writable as before" [ "$(field readonly)" = "$READONLY_BEFORE" ]
+
 echo "== Release"
 check "release" omv-usbshare free "$KNAME"
 check "released: not mounted, still plugged in" sh -c "! findmnt -rn -S /dev/$KNAME && [ -b /dev/$KNAME ]"

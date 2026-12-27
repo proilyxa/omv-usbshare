@@ -55,6 +55,8 @@ card        - the kernel polls the card reader (2 s) - udev change - openmediava
 - **Rare file systems only on request.** ext2, ext3, btrfs, xfs, f2fs, HFS+, UDF and ISO 9660 are mounted only with "Other file systems": their kernel drivers are not made for crafted images.
 - **RPC.** Every method is for administrators only; parameters are checked against a schema and escaped before they reach a shell.
 - **Eject** refuses a disk that something other than the plugin uses: a foreign mount, LVM, md, dm-crypt, swap.
+- **Eject and Unmount** go on only when the kernel has let go of the disk: a volume hidden from the network with a file open is in no mount table any more, but still written to until the file is closed. They wait up to 30 seconds, then refuse.
+- **One operation at a time:** Eject, Unmount, renaming, showing and hiding, and the scan for devices wait for each other (a lock), so a scan does not mount a device that is just being ejected.
 
 ## Network visibility
 
@@ -286,9 +288,12 @@ orders; the openmediavault configuration is as before afterwards.
 - the driver missing: the device is listed, Mount shows the reason and works once the driver is there;
 - the Apacer SSD: 1 GiB and 1000 files, Eject right after writing, pulled out without Eject (the data written before is intact, mounted read-only), then Unmount, `ntfsfix -d`, Mount: writable again.
 
-Known problem (8.1.4 and earlier): Eject in the same moment as a scan of the plugin (it runs 5 seconds after Apply) can
-fail, because the scan mounts the device again. With an NFS share the device may then stay mounted only below
-`/export/usbshare` and be shown as unplugged: `umount /export/usbshare/<name>`, then `omv-usbshare scan`.
+8.1.5 (2026-12-27): the same machine, kernel 7.3.8:
+
+- `tests/cycle.sh` (NTFS, ext4), now also Eject at five moments of a running scan and Eject with a file open after hiding;
+- Unmount and Mount of two devices in a loop while scans and NFS updates run all the time: no failure (8.1.4: a device stuck within a minute);
+- an update from 8.1.4 with stuck devices, also mounted twice below `/export`: they are back;
+- a file open after hiding: Eject waits, the NTFS volume is clean (8.1.4: marked dirty); open for longer than 30 seconds: Eject refuses, the device stays mounted.
 
 Not tested: rootless Podman, a real card reader (only QEMU emulation).
 

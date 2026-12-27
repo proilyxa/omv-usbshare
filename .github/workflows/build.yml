@@ -32,7 +32,7 @@ jobs:
           shellcheck -s bash -S warning usr/sbin/omv-usbshare
           shellcheck -s sh -S warning debian/openmediavault-usbshare.postinst \
             debian/openmediavault-usbshare.postrm debian/openmediavault-usbshare.prerm \
-            apt/publish.sh
+            apt/publish.sh .github/release-notes.sh
 
       - name: Version matches the tag
         if: startsWith(github.ref, 'refs/tags/v')
@@ -42,6 +42,12 @@ jobs:
             echo "tag ${GITHUB_REF_NAME} does not match debian/changelog ${version}" >&2
             exit 1
           }
+
+      # From debian/changelog; on every build, so a mistake shows before the tag.
+      - name: Release notes
+        run: |
+          sh .github/release-notes.sh >"$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md"
 
       - name: Build
         run: |
@@ -67,7 +73,7 @@ jobs:
           git config --global --add safe.directory "$PWD"
           gh release create "${GITHUB_REF_NAME}" dist/*.deb dist/SHA256SUMS \
             --title "openmediavault-usbshare ${GITHUB_REF_NAME#v}" \
-            --notes "Install on openmediavault 8: download the .deb, then \`apt install ./openmediavault-usbshare_${GITHUB_REF_NAME#v}_all.deb\`. See README.md."
+            --notes-file "$RUNNER_TEMP/release-notes.md"
 
       - name: APT repository
         if: startsWith(github.ref, 'refs/tags/v')

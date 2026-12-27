@@ -608,8 +608,38 @@ state_valid() {
 	findmnt --noheadings --source "/dev/$1" --mountpoint "$BASE/$S_NAME" >/dev/null 2>&1
 }
 
+# The kernel driver for NTFS: ntfs3 or, in newer kernels, ntfs. Linux 7.1
+# has a new read-write "ntfs"; the Debian kernels with it have no ntfs3.
+ntfs_driver() {
+	if grep -qw ntfs3 /proc/filesystems || modprobe -q ntfs3 2>/dev/null; then
+		printf ntfs3
+	else
+		printf ntfs
+	fi
+}
+
+# The kernel name of a file system with this key that is plugged in and could
+# be mounted by this plugin, but is not: the mount failed or it was unmounted
+# by hand. Fails when there is none or it is left alone on purpose.
+waiting_kname() {
+	local key=$1 type=${1%%:*} uuid=${1#*:} size dev
+	[ "$ENABLE" = 1 ] || return 1
+	size=${uuid##*:}
+	uuid=${uuid%:*}
+	[ -n "$uuid" ] && dev=$(readlink -e "/dev/disk/by-uuid/$uuid") && [ -b "$dev" ] || return 1
+	[ "$(prop "$dev" ID_FS_TYPE)" = "$type" ] || return 1
+	[ "$(blockdev --getsize64 "$dev" 2>/dev/null)" = "$size" ] || return 1
+	is_usb "$dev" || return 1
+	[ "$SYSTEMPARTS" != 1 ] && is_system_partition "$dev" && return 1
+	[ "$OTHERFS" != 1 ] && is_other_fs "$dev" && return 1
+	findmnt --source "$dev" >/dev/null 2>&1 && return 1
+	managed_by_omv "$dev" "$uuid" && return 1
+	printf '%s' "${dev##*/}"
+}
+
 do_mount() {
-	local kname=$1 dev=/dev/$1 type uuid label model size key="" opts fstype name dir disk i
+	local kname=$1 dev=/dev/$1 type uuid label model size key="" opts fstype name dir disk i err=""
+	rm -f "$STATE/failed/$kname"
 	[ "$ENABLE" = 1 ] || return 0
 	[ -b "$dev" ] || return 0
 	if [ -e "$STATE/$kname" ]; then
@@ -659,7 +689,13 @@ do_mount() {
 	case $type in
 		vfat) opts="$opts,uid=0,gid=100,fmask=0113,dmask=0002,utf8,shortname=mixed,flush" ;;
 		exfat) opts="$opts,uid=0,gid=100,fmask=0113,dmask=0002" ;;
-		ntfs) fstype=ntfs3; opts="$opts,uid=0,gid=100,fmask=0113,dmask=0002,windows_names" ;;
+		ntfs)
+			fstype=$(ntfs_driver)
+			opts="$opts,uid=0,gid=100,fmask=0113,dmask=0002,windows_names"
+			# A volume marked dirty: ntfs3 refuses to write to it, ntfs does
+			# so only with this option.
+			[ "$fstype" = ntfs ] && opts="$opts,errors=remount-ro"
+			;;
 		ext4) opts="$opts,errors=remount-ro" ;;
 		ext2 | ext3 | btrfs | xfs | f2fs | hfsplus | iso9660 | udf)
 			# The same list as is_other_fs.
@@ -706,17 +742,27 @@ do_mount() {
 		log "$kname: '$name' is in use by an identical file system, using '$dir'"
 	fi
 	folder_make "$BASE" "${dir##*/}" || return 1
-	if ! mount -t "$fstype" -o "$opts" "$dev" "$dir" 2>/dev/null; then
-		# A file system marked dirty (NTFS after an unclean removal) or with
-		# errors still mounts read-only.
-		if mount -t "$fstype" -o "$opts,ro" "$dev" "$dir"; then
-			log "$kname: mounted read-only, the file system needs a check"
-		else
-			[ -n "$key" ] && [ "$(registry_field "$key" keep)" = true ] || folder_remove "$BASE" "${dir##*/}"
-			log "$kname: mount failed"
-			return 1
-		fi
+	# A file system marked dirty (NTFS after an unclean removal) or with errors
+	# still mounts read-only. -i: the kernel driver; "mount -t ntfs" would
+	# call the helper mount.ntfs, which is ntfs-3g.
+	if ! mount -i -t "$fstype" -o "$opts" "$dev" "$dir" 2>/dev/null &&
+		! err=$(mount -i -t "$fstype" -o "$opts,ro" "$dev" "$dir" 2>&1); then
+		[ -n "$key" ] && [ "$(registry_field "$key" keep)" = true ] || folder_remove "$BASE" "${dir##*/}"
+		err=${err%%$'\n'*}
+		# For "Mount" in the web interface.
+		mkdir -p "$STATE/failed"
+		printf '%s\n' "$err" >"$STATE/failed/$kname"
+		log "$kname: mount failed: $err"
+		return 1
 	fi
+	case ,$opts, in
+		*,ro,*) ;;
+		*)
+			case ,$(findmnt --noheadings --output OPTIONS --mountpoint "$dir" 2>/dev/null), in
+				*,ro,*) log "$kname: mounted read-only, the file system needs a check" ;;
+			esac
+			;;
+	esac
 	disk=$(lsblk -no PKNAME "$dev" 2>/dev/null | head -n1)
 	printf '%s\n%s\n%s\n' "${dir##*/}" "${disk:-$kname}" "$key" >"$STATE/$kname"
 	log "$kname: $type '$label' mounted at $dir"
@@ -1036,7 +1082,7 @@ wait_mounted() {
 #   host, so the other disks are not touched; waits longer.
 # The record stays until the disk is back, so a failed try can be repeated.
 do_reattach() {
-	local key=$1 file path host keys name others dev
+	local key=$1 file path host keys name others dev kname
 	name=$(registry_field "$key" name)
 	# A released disk: mount its file systems again.
 	if file=$(released_record "$key"); then
@@ -1050,6 +1096,17 @@ do_reattach() {
 			return 1
 		fi
 		log "${name:-$key}: mounted again"
+		return 0
+	fi
+	# Plugged in, but its mount failed or it was unmounted by hand: try again.
+	if ! connected_kname "$key" >/dev/null && kname=$(waiting_kname "$key"); then
+		systemctl reset-failed "$UNIT@$kname.service" 2>/dev/null
+		systemctl restart "$UNIT@$kname.service" 2>/dev/null
+		if ! connected_kname "$key" >/dev/null; then
+			log "${name:-$key}: not mounted: $(cat "$STATE/failed/$kname" 2>/dev/null || echo "see 'journalctl -t omv-usbshare'")"
+			return 1
+		fi
+		log "${name:-$key}: mounted"
 		return 0
 	fi
 	file=$(ejected_record "$key") || {
@@ -1160,11 +1217,18 @@ do_forget() {
 
 # Connected devices and pinned names of unplugged ones.
 do_list() {
-	local file kname dir dev size used avail ro reattachable
+	local file kname dir dev size used avail ro reattachable key
 	registry_init
+	# Not mounted, but "Mount" can bring it back: ejected, unmounted, or
+	# plugged in and its mount failed.
 	reattachable=$({
 		for file in $(ejected_record); do tail -n +4 "$file"; done
 		for file in $(released_record); do tail -n +2 "$file"; done
+		while IFS= read -r key; do
+			connected_kname "$key" >/dev/null && continue
+			waiting_kname "$key" >/dev/null && printf '%s\n' "$key"
+		done < <(jq -r '.[].key' "$REGISTRY")
+		true
 	} | jq -R . | jq -s 'map(select(. != ""))') ||
 		reattachable='[]'
 	{
@@ -1375,7 +1439,7 @@ do_remount() {
 	for file in "$STATE"/*; do
 		[ -f "$file" ] || continue
 		state_read "${file##*/}"
-		mount -o "remount,$mode" "$BASE/$S_NAME" 2>/dev/null ||
+		mount -i -o "remount,$mode" "$BASE/$S_NAME" 2>/dev/null ||
 			log "$S_NAME: could not be remounted $mode"
 	done
 	return 0

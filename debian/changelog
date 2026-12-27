@@ -1,3 +1,14 @@
+openmediavault-usbshare (8.1.4-1) stable; urgency=low
+
+  * NTFS devices are mounted again with newer kernels (Debian 7.2 and later,
+    offered by openmediavault): these have the new NTFS driver "ntfs" instead
+    of "ntfs3" (#1).
+  * A device that is plugged in but could not be mounted is always listed in
+    Devices, not only with "Show unplugged devices". Mount tries again and
+    shows the reason when it fails.
+
+ -- proilyxa <proilyxa@users.noreply.github.com>  Sun, 27 Dec 2026 20:20:49 +0300
+
 openmediavault-usbshare (8.1.3-1) stable; urgency=low
 
   * The system disk is no longer listed twice in File Systems when

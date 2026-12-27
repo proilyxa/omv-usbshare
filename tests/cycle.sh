@@ -255,6 +255,15 @@ check "released: scan leaves it alone" sh -c "omv-usbshare scan; sleep 2; ! find
 check "released: Reattach mounts it again" omv-usbshare reattach "$KEY"
 check "mounted again" mountpoint -q "/srv/usbshare/$NAME"
 
+echo "== plugged in, but not mounted (as after a failed mount)"
+KNAME=$(field kname)
+systemctl stop "openmediavault-usbshare@$KNAME.service"
+check "not mounted" sh -c "! findmnt -rn -S /dev/$KNAME"
+check "listed without 'Show unplugged devices'" \
+	sh -c "omv-rpc -u admin UsbShare getList '{\"start\":0,\"limit\":null,\"sortfield\":null,\"sortdir\":null}' | jq -e '.data[] | select(.key == \"$KEY\") | .reattachable'"
+check "Mount mounts it" omv-usbshare reattach "$KEY"
+check "mounted again" mountpoint -q "/srv/usbshare/$NAME"
+
 echo "== pending setting"
 rpc UsbShare setSettings "$(omv-confdbadm read conf.service.usbshare | jq -c '.readonly = true')" >/dev/null
 check "a pending change of the plugin" jq -e 'index("usbshare")' /var/lib/openmediavault/dirtymodules.json

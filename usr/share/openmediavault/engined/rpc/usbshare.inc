@@ -106,7 +106,8 @@ class OMVRpcServiceUsbShare extends \OMV\Rpc\ServiceAbstract
             $devices = [];
         }
         // Like Synology: only what is plugged in, unless unplugged devices
-        // are shown. An ejected device still plugged in stays (Reattach).
+        // are shown. A device plugged in but not mounted (ejected, unmounted
+        // or its mount failed) stays, "Mount" brings it back.
         $db = \OMV\Config\Database::getInstance();
         $settings = $db->get("conf.service.usbshare");
         if (false === $settings->get("showunplugged")) {
@@ -197,7 +198,8 @@ class OMVRpcServiceUsbShare extends \OMV\Rpc\ServiceAbstract
     }
 
     /**
-     * Connect an ejected device again that is still plugged in.
+     * Mount a device that is still plugged in: ejected, unmounted, or its
+     * mount failed (then the error says why).
      * @param params An array containing the field \em key.
      * @param context The context of the caller.
      * @return void

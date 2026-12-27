@@ -35,7 +35,7 @@ card        - the kernel polls the card reader (2 s) - udev change - openmediava
 - Every partition gets its own folder. Eject on any partition detaches the whole disk.
 - Mounting:
   - always `nosuid,nodev,noexec,noatime`;
-  - FAT, exFAT and NTFS (driver `ntfs3`) are owned by root and the group `users` (gid 100, the group of openmediavault users), modes `775`/`664`;
+  - FAT, exFAT and NTFS (kernel driver `ntfs3`, or the new `ntfs` in kernels without it, such as Debian's 7.2 and later) are owned by root and the group `users` (gid 100, the group of openmediavault users), modes `775`/`664`;
   - ext4 is mounted as it is, with `errors=remount-ro`; its files keep their own permissions: if the root of the device belongs to root with mode 755, nobody can write to it over the network;
   - NTFS after an unsafe removal and file systems with errors are mounted read-only (as Synology does: repair them on Windows).
 - Left alone:
@@ -112,7 +112,7 @@ Without "Keep folder when unplugged" the folder of an absent device disappears, 
 
   SSDs and sticks are left alone. Tested with an HGST disk in a Ugreen enclosure: the bridge ignores SCSI START STOP and executes ATA STANDBY.
 - **Unmount** ("keep it connected", command `free`) unmounts every file system of the disk (all or nothing, like Eject) and leaves the disk plugged in and alone: openmediavault offers it in File Systems then, and it can be wiped or formatted in Disks or checked (`e2fsck`, `ntfsfix` for an NTFS that only mounts read-only). The mark lasts until the disk is plugged in again (the kernel's `diskseq` changes) or reattached. When openmediavault starts using the disk (File Systems, a USB Backup job), the mark is dropped; when openmediavault lets it go, the plugin mounts it again.
-- **Mount** (command `reattach`) is available while an ejected or unmounted device is still plugged in (an unmounted one is just mounted again).
+- **Mount** (command `reattach`) is available while an ejected or unmounted device is still plugged in (an unmounted one is just mounted again), and for a plugged-in device whose mount failed: it tries again and shows the error.
   - A USB device that carries only this disk is reconnected: this resets the bridge and wakes a spun-down disk, about 5 seconds.
   - In a dock with several disks only the SCSI host is rescanned, so the other disks are not touched; waits up to 90 seconds.
   - A failed attempt can be repeated.
@@ -135,7 +135,7 @@ Storage -> USB Share:
   - "Folder names": numbers or labels;
   - "Other file systems": off;
   - "Show system partitions": off;
-  - "Show unplugged devices": off, as on Synology; devices ejected but still plugged in are always shown;
+  - "Show unplugged devices": off, as on Synology; devices plugged in but not mounted (ejected, unmounted, the mount failed) are always shown;
   - "Restart containers without rslave": off; see the container section;
   - "Read-only": switched with `remount`, nothing is unmounted.
 
@@ -276,6 +276,19 @@ NTFS).
 openmediavault-sharerootfs 8.0.1 (no systemd, no USB devices, the device of `/` simulated): installation with and without
 sharerootfs, an update from 8.1.2 with the duplicate and another shared folder on it, reinstallation, `purge` in both
 orders; the openmediavault configuration is as before afterwards.
+
+8.1.4 (2026-12-27): openmediavault 8.9.6 with openmediavault-sharerootfs, a KVM machine, kernels 6.12.122 (driver
+`ntfs3`) and 7.3.8 (driver `ntfs`), emulated sticks and an Apacer ASMINI SSD (`uas`, NTFS) passed through on 7.3.8:
+
+- `tests/cycle.sh` with SMB, NFS and Docker: NTFS and ext4 on both kernels, the Apacer SSD on 7.3.8;
+- NTFS over SMB (smbclient) and NFS (v4.2 and v3) on both kernels: writing, reading back, Cyrillic names, renaming, deleting, modes of new files;
+- a volume marked dirty is mounted read-only by both drivers;
+- the driver missing: the device is listed, Mount shows the reason and works once the driver is there;
+- the Apacer SSD: 1 GiB and 1000 files, Eject right after writing, pulled out without Eject (the data written before is intact, mounted read-only), then Unmount, `ntfsfix -d`, Mount: writable again.
+
+Known problem (8.1.4 and earlier): Eject in the same moment as a scan of the plugin (it runs 5 seconds after Apply) can
+fail, because the scan mounts the device again. With an NFS share the device may then stay mounted only below
+`/export/usbshare` and be shown as unplugged: `umount /export/usbshare/<name>`, then `omv-usbshare scan`.
 
 Not tested: rootless Podman, a real card reader (only QEMU emulation).
 

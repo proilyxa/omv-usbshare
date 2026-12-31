@@ -21,6 +21,7 @@ plugged in  - udev (90-openmediavault-usbshare.rules, driver usb-storage or uas)
               + openmediavault-usbshare@sdb1.service
                  + omv-usbshare mount sdb1 -> /srv/usbshare/usb1              (server, containers)
                                            -> bind to /srv/usbshare-net/usb1   (shared folder usbshare: SMB, NFS)
+              (not with "Mount automatically" off: only with Mount)
 pulled out  - the unit stops -> unmount; ExecStopPost removes what an interrupted mount left
 Eject       - unmount every partition of the disk (all or nothing), spin a hard disk down, detach the disk
 Unmount     - unmount all partitions of the disk (all or nothing), keep it connected and leave it alone
@@ -114,10 +115,14 @@ Without "Keep folder when unplugged" the folder of an absent device disappears, 
 
   SSDs and sticks are left alone. Tested with an HGST disk in a Ugreen enclosure: the bridge ignores SCSI START STOP and executes ATA STANDBY.
 - **Unmount** ("keep it connected", command `free`) unmounts every file system of the disk (all or nothing, like Eject) and leaves the disk plugged in and alone: openmediavault offers it in File Systems then, and it can be wiped or formatted in Disks or checked (`e2fsck`, `ntfsfix` for an NTFS that only mounts read-only). The mark lasts until the disk is plugged in again (the kernel's `diskseq` changes) or reattached. When openmediavault starts using the disk (File Systems, a USB Backup job), the mark is dropped; when openmediavault lets it go, the plugin mounts it again.
-- **Mount** (command `reattach`) is available while an ejected or unmounted device is still plugged in (an unmounted one is just mounted again), and for a plugged-in device whose mount failed: it tries again and shows the error.
+- **Mount** (command `reattach`) is available while an ejected or unmounted device is still plugged in (an unmounted one is just mounted again), for a plugged-in device with automatic mounting off, and for one whose mount failed: it tries again and shows the error.
   - A USB device that carries only this disk is reconnected: this resets the bridge and wakes a spun-down disk, about 5 seconds.
   - In a dock with several disks only the SCSI host is rescanned, so the other disks are not touched; waits up to 90 seconds.
   - A failed attempt can be repeated.
+- **"Mount automatically"** (Edit, command `automount`) is on for every new device. Off: the volume is not mounted when it is plugged in or the server starts; it is listed and Mount mounts it.
+  - Mounted that way, it stays until it is unmounted, ejected or pulled out: a scan, a rename or an update of the plugin does not take it away.
+  - Turned off while the volume is mounted: it stays mounted this time. Turned on while it is plugged in: it is mounted at once, unless it was unmounted with Unmount.
+  - The setting belongs to the volume: another partition of the same disk has its own.
 
 ## Web interface
 
@@ -130,14 +135,14 @@ Storage -> USB Share:
 ![Settings](images/settings.jpg)
 
 - **Devices**: devices plugged in and (with "Show unplugged devices") the remembered ones.
-  - Columns: folder, path (tooltip and copy button), mounted, keep folder, network, file system, model, size, free. The column menu adds device, label, used, read-only, last seen.
-  - Buttons: Eject, Unmount, Mount, Edit (folder name, "Keep folder when unplugged", "Visible on the network"), Forget (unplugged devices).
+  - Columns: folder, path (tooltip and copy button), mounted, keep folder, network, file system, model, size, free. The column menu adds automatic, device, label, used, read-only, last seen.
+  - Buttons: Eject, Unmount, Mount, Edit (folder name, "Mount automatically", "Keep folder when unplugged", "Visible on the network"), Forget (unplugged devices).
 - **Settings**, applied with Apply:
   - "Enabled": on; turning it off unmounts everything;
   - "Folder names": numbers or labels;
   - "Other file systems": off;
   - "Show system partitions": off;
-  - "Show unplugged devices": off, as on Synology; devices plugged in but not mounted (ejected, unmounted, the mount failed) are always shown;
+  - "Show unplugged devices": off, as on Synology; devices plugged in but not mounted (ejected, unmounted, automatic mounting off, the mount failed) are always shown;
   - "Restart containers without rslave": off; see the container section;
   - "Read-only": switched with `remount`, nothing is unmounted.
 
@@ -295,13 +300,19 @@ orders; the openmediavault configuration is as before afterwards.
 - an update from 8.1.4 with stuck devices, also mounted twice below `/export`: they are back;
 - a file open after hiding: Eject waits, the NTFS volume is clean (8.1.4: marked dirty); open for longer than 30 seconds: Eject refuses, the device stays mounted.
 
+8.2.0 (2026-12-31): the same machine, kernel 7.3.8, "Mount automatically" off:
+
+- `tests/cycle.sh` (NTFS, ext4), now also with the option off: plugged in again, scans, Mount, renaming, Eject, Unmount;
+- turned off in the web interface, plugged in again, mounted with Mount; not mounted after a reboot, an update of the package leaves it mounted;
+- a disk with two partitions, one with the option off; two cards in an emulated card reader, one with the option off.
+
 Not tested: rootless Podman, a real card reader (only QEMU emulation).
 
 ## Test machine
 
 `tests/cycle.sh --test-machine [--device-uuid UUID] <package.deb>` (as root, on a test machine only) is the
 release check: it purges the plugin, takes a snapshot, installs the package, checks the SMB and NFS shares, network
-visibility, Eject and Mount, Unmount, "Keep folder when unplugged" with a Docker container and a pending setting,
+visibility, Eject and Mount, Unmount, "Mount automatically" off, "Keep folder when unplugged" with a Docker container and a pending setting,
 purges the plugin and compares the snapshots. It prints PASS/FAIL per check and exits 0 when all passed.
 
 `tests/usbplug <vmid> <name> in|out` on the Proxmox host plugs `/var/lib/vz/usbtest/<name>.img` into a VM as a USB

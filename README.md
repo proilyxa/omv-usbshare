@@ -62,6 +62,9 @@ mounted, which cuts off a write in progress in them.
 Disks, or check it (`e2fsck`, `ntfsfix`). **Mount** brings back an ejected or unmounted device that is still
 plugged in. A USB Backup job needs neither: creating the job releases the device by itself.
 
+**Automatic mounting** is on for every new device. To mount a device only when you press Mount, uncheck
+"Mount automatically" in Edit.
+
 FAT, exFAT, NTFS and ext4 are mounted by default; other file systems with "Other file systems" in Settings.
 
 **USB Backup.** A device used by a USB Backup job is left to that job. Creating the job releases the device,

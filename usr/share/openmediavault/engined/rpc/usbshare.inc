@@ -201,7 +201,8 @@ class OMVRpcServiceUsbShare extends \OMV\Rpc\ServiceAbstract
      * is kept while the device is away (to bind it into containers) and
      * whether it is visible in the SMB share.
      * @param params An array containing the fields \em key (file system
-     *   type, UUID and size), \em name, \em keep and \em smb.
+     *   type, UUID and size), \em name, \em keep, \em smb and
+     *   \em automount (mount it when it is plugged in).
      * @param context The context of the caller.
      * @return array The device, see deviceAction().
      * @throw \OMV\ExecException
@@ -212,11 +213,17 @@ class OMVRpcServiceUsbShare extends \OMV\Rpc\ServiceAbstract
             "role" => OMV_ROLE_ADMINISTRATOR
         ]);
         $this->validateMethodParams($params, "rpc.usbshare.update");
-        return $this->deviceAction("key", $params['key'], [
+        $commands = [
             [ "rename", $params['key'], $params['name'] ],
             [ "keep", $params['key'], $params['keep'] ? "on" : "off" ],
             [ "smb", $params['key'], $params['smb'] ? "on" : "off" ]
-        ]);
+        ];
+        // Missing in a page loaded before the update to 8.2.
+        if (isset($params['automount'])) {
+            $commands[] = [ "automount", $params['key'],
+                $params['automount'] ? "on" : "off" ];
+        }
+        return $this->deviceAction("key", $params['key'], $commands);
     }
 
     /**

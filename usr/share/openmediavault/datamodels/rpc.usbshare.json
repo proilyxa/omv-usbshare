@@ -91,6 +91,9 @@
 				"smb": {
 					"type": "boolean",
 					"required": true
+				},
+				"automount": {
+					"type": "boolean"
 				}
 			}
 		}

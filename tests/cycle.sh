@@ -290,6 +290,57 @@ check "listed without 'Show unplugged devices'" \
 check "Mount mounts it" omv-usbshare reattach "$KEY"
 check "mounted again" mountpoint -q "/srv/usbshare/$NAME"
 
+echo "== automatic mounting off"
+# Take the USB device away and bring it back, as if it was plugged in again.
+# "$@": run while it is away.
+replug() {
+	local p
+	p=$(readlink -f "/sys/block/$(lsblk -no PKNAME "/dev/$KNAME" | head -n1)/device")
+	while [ "$p" != / ] && [ ! -e "$p/idVendor" ]; do p=${p%/*}; done
+	[ -w "$p/authorized" ] || return 1
+	echo 0 >"$p/authorized"
+	sleep 2
+	[ $# = 0 ] || "$@" >/dev/null 2>&1
+	echo 1 >"$p/authorized"
+	wait_for 20 test -e "/dev/disk/by-uuid/$UUID" || return 1
+	sleep 3
+	udevadm settle
+	KNAME=$(basename "$(readlink -f "/dev/disk/by-uuid/$UUID")")
+}
+KNAME=$(field kname)
+check "new devices are mounted automatically" [ "$(field automount)" = true ]
+check "turned off" omv-usbshare automount "$KEY" off
+check "still mounted, also after a scan" sh -c "omv-usbshare scan; mountpoint -q '/srv/usbshare/$NAME'"
+replug || fail "plugged in again"
+check "plugged in again: not mounted" sh -c "! findmnt -rn -S /dev/$KNAME"
+check "offered for Mount" [ "$(field reattachable)" = true ]
+check "a scan leaves it alone" sh -c "omv-usbshare scan; ! findmnt -rn -S /dev/$KNAME"
+check "Mount mounts it" omv-usbshare reattach "$KEY"
+check "a scan leaves it mounted" sh -c "omv-usbshare scan; mountpoint -q '/srv/usbshare/$NAME'"
+check "renamed: mounted in the new folder" sh -c "omv-usbshare rename '$KEY' cycle-renamed && mountpoint -q /srv/usbshare/cycle-renamed"
+check "renamed back" sh -c "omv-usbshare rename '$KEY' '$NAME' && mountpoint -q '/srv/usbshare/$NAME'"
+exec 7<"/srv/usbshare/$NAME"
+check "eject refuses while it is in use" sh -c "! omv-usbshare eject $KNAME 7<&-"
+exec 7<&-
+check "still mounted" mountpoint -q "/srv/usbshare/$NAME"
+check "eject" omv-usbshare eject "$KNAME"
+check "Mount brings it back" omv-usbshare reattach "$KEY"
+KNAME=$(field kname)
+check "unmount" omv-usbshare free "$KNAME"
+check "a scan leaves it unmounted" sh -c "omv-usbshare scan; ! findmnt -rn -S /dev/$KNAME"
+check "Mount mounts it again" omv-usbshare reattach "$KEY"
+replug || fail "plugged in again"
+check "plugged in again: not mounted" sh -c "! findmnt -rn -S /dev/$KNAME"
+check "turned on: mounted at once" sh -c "omv-usbshare automount '$KEY' on && mountpoint -q '/srv/usbshare/$NAME'"
+replug || fail "plugged in again"
+check "plugged in again: mounted" mountpoint -q "/srv/usbshare/$NAME"
+check "eject" omv-usbshare eject "$KNAME"
+check "mount" omv-usbshare reattach "$KEY"
+KNAME=$(field kname)
+replug omv-usbshare automount "$KEY" off || fail "plugged in again"
+check "turned off while it was away: not mounted" sh -c "! findmnt -rn -S /dev/$KNAME"
+check "turned on: mounted at once" sh -c "omv-usbshare automount '$KEY' on && mountpoint -q '/srv/usbshare/$NAME'"
+
 echo "== pending setting"
 rpc UsbShare setSettings "$(omv-confdbadm read conf.service.usbshare | jq -c '.readonly = true')" >/dev/null
 check "a pending change of the plugin" jq -e 'index("usbshare")' /var/lib/openmediavault/dirtymodules.json

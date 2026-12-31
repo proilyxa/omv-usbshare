@@ -39,6 +39,7 @@
 #   rename <key> <name>       pin another folder name
 #   keep <key> on|off         keep the folder while the device is away
 #   smb <key> on|off          show the folder on the network or hide it
+#   automount <key> on|off    mount the device by itself when it is plugged in
 #   forget <key>              drop a pinned name (device not plugged in)
 #   list                      JSON array for the web UI
 #   scan                      mount USB devices already plugged in, repair
@@ -339,6 +340,52 @@ connected_kname() {
 		[ "$k" = "$1" ] && { printf '%s' "${file##*/}"; return 0; }
 	done
 	return 1
+}
+
+# --- devices with automatic mounting off -------------------------------------
+# Such a device is mounted only on request ("Mount"). The request holds until
+# the device is unmounted, ejected or pulled out: a scan, a rename or an Eject
+# that refuses mounts it again. $STATE/wanted/<hash of the key>: the kernel's
+# diskseq of the disk (new on every plug-in) or "next": the next mount.
+
+wanted_file() {
+	printf '%s/wanted/%s' "$STATE" "$(printf '%s' "$1" | md5sum | cut -c1-32)"
+}
+
+# $1 key, $2 the disk when the file system is mounted already.
+want_mount() {
+	[ -n "$1" ] || return 0
+	mkdir -p "$STATE/wanted"
+	if [ -n "${2:-}" ]; then
+		cat "/sys/block/$2/diskseq" 2>/dev/null
+	else
+		echo next
+	fi >"$(wanted_file "$1")"
+}
+
+wanted_drop() {
+	rm -f "$(wanted_file "$1")"
+}
+
+# $1 key, $2 disk.
+mount_wanted() {
+	local file seq
+	[ -n "$1" ] || return 1
+	file=$(wanted_file "$1")
+	[ -f "$file" ] || return 1
+	seq=$(cat "$file")
+	if [ "$seq" = next ]; then
+		want_mount "$1" "$2"
+		return 0
+	fi
+	[ -n "$seq" ] && [ "$seq" = "$(cat "/sys/block/$2/diskseq" 2>/dev/null)" ] && return 0
+	rm -f "$file"
+	return 1
+}
+
+automount_on() {
+	[ -z "$1" ] && return 0
+	[ "$(registry_field "$1" automount)" != false ]
 }
 
 # --- network view (shared folder "usbshare") --------------------------------
@@ -677,7 +724,7 @@ waiting_kname() {
 }
 
 do_mount() {
-	local kname=$1 dev=/dev/$1 type uuid label model size key="" opts fstype name dir disk i err=""
+	local kname=$1 dev=/dev/$1 type uuid label model size key="" opts fstype name dir disk i err="" wanted=0
 	rm -f "$STATE/failed/$kname"
 	[ "$ENABLE" = 1 ] || return 0
 	[ -b "$dev" ] || return 0
@@ -688,7 +735,16 @@ do_mount() {
 	fi
 	is_usb "$dev" || return 0
 	[ "$(prop "$dev" ID_FS_USAGE)" = filesystem ] || return 0
-	if disk_released "$(disk_of "$kname")"; then
+	type=$(prop "$dev" ID_FS_TYPE)
+	uuid=$(prop "$dev" ID_FS_UUID)
+	size=$(blockdev --getsize64 "$dev" 2>/dev/null) || size=0
+	case $size in '' | *[!0-9]*) size=0 ;; esac
+	# Type, UUID and size: a FAT "UUID" is a short volume serial number.
+	[ -n "$uuid" ] && key="$type:$uuid:$size"
+	disk=$(disk_of "$kname")
+	# Always looked up: a request is used up by this mount.
+	mount_wanted "$key" "$disk" && wanted=1
+	if disk_released "$disk" && [ $wanted = 0 ]; then
 		log "$kname: unmounted with \"keep connected\", not mounted (plug it in again or press Mount)"
 		return 0
 	fi
@@ -706,8 +762,6 @@ do_mount() {
 		log "$kname: EFI system partition, skipped"
 		return 0
 	fi
-	type=$(prop "$dev" ID_FS_TYPE)
-	uuid=$(prop "$dev" ID_FS_UUID)
 	if findmnt --source "$dev" >/dev/null 2>&1; then
 		log "$kname: already mounted elsewhere, skipped"
 		return 0
@@ -756,13 +810,15 @@ do_mount() {
 
 	label=$(blkid -o value -s LABEL "$dev" 2>/dev/null)
 	model=$(prop "$dev" ID_MODEL)
-	size=$(blockdev --getsize64 "$dev" 2>/dev/null) || size=0
-	case $size in '' | *[!0-9]*) size=0 ;; esac
+	if [ $wanted = 0 ] && ! automount_on "$key"; then
+		# Seen, but not mounted.
+		locked registry registry_assign "$key" "$type" "$uuid" "$size" "$label" "$model" >/dev/null
+		log "$kname: automatic mounting is off for this device, not mounted (press Mount)"
+		return 0
+	fi
 	mkdir -p "$STATE"
 	locked fs root_ensure "$BASE" || return 1
-	if [ -n "$uuid" ]; then
-		# Type, UUID and size: a FAT "UUID" is a short volume serial number.
-		key="$type:$uuid:$size"
+	if [ -n "$key" ]; then
 		name=$(locked registry registry_assign "$key" "$type" "$uuid" "$size" "$label" "$model")
 	else
 		name=$(sanitize "usb-$kname")
@@ -979,13 +1035,20 @@ disk_busy() {
 	perl -e 'use Fcntl; use Errno; exit(sysopen(my $d, $ARGV[0], O_RDONLY | O_EXCL) || !$!{EBUSY} ? 1 : 0)' "/dev/$1"
 }
 
+# Mount the file systems $1 (kernel names) with the keys $DISK_KEYS again.
+disk_remount() {
+	local k p
+	for k in $DISK_KEYS; do want_mount "$k"; done
+	for p in $1; do systemctl restart "$UNIT@$p.service"; done
+}
+
 # Unmount every file system of the disk that this plugin mounted, all or
 # nothing: one in use stops it and the ones already unmounted are mounted
 # again. Then wait until no mount namespace has the disk (containers bound
 # without rslave let go when they are restarted). Sets DISK_KEYS (one key
 # per line). $2: what is done, for the log ("ejected").
 disk_unmount() {
-	local disk=$1 what=$2 file part key parts="" done_parts="" p i holders="" busy=""
+	local disk=$1 what=$2 file part key parts="" done_parts="" i holders="" busy=""
 	DISK_KEYS=""
 	for file in "$STATE"/*; do
 		[ -f "$file" ] || continue
@@ -995,9 +1058,7 @@ disk_unmount() {
 		state_read "$part"
 		key=$S_KEY
 		if ! do_umount "$part"; then
-			for p in $done_parts; do
-				systemctl restart "$UNIT@$p.service"
-			done
+			disk_remount "$done_parts"
 			log "$disk: not $what"
 			return 1
 		fi
@@ -1015,9 +1076,7 @@ disk_unmount() {
 		sleep 1
 	done
 	if [ -n "$holders$busy" ]; then
-		for p in $done_parts; do
-			systemctl restart "$UNIT@$p.service"
-		done
+		disk_remount "$done_parts"
 		if [ -n "$holders" ]; then
 			log "$disk: still mounted by $holders after 30 seconds (a container?), not $what"
 		else
@@ -1025,6 +1084,7 @@ disk_unmount() {
 		fi
 		return 1
 	fi
+	for key in $DISK_KEYS; do wanted_drop "$key"; done
 	return 0
 }
 
@@ -1141,12 +1201,31 @@ wait_mounted() {
 #   host, so the other disks are not touched; waits longer.
 # The record stays until the disk is back, so a failed try can be repeated.
 do_reattach() {
+	local k
+	WANTED=""
+	reattach "$1" && return 0
+	# Failed: a later plug-in is not what was asked for.
+	for k in $WANTED; do
+		connected_kname "$k" >/dev/null || wanted_drop "$k"
+	done
+	return 1
+}
+
+# Mount these keys (one per line), also with automatic mounting off.
+reattach_wants() {
+	local k
+	WANTED=$1
+	for k in $WANTED; do want_mount "$k"; done
+}
+
+reattach() {
 	local key=$1 file path host keys name others dev kname
 	name=$(registry_field "$key" name)
 	# A released disk: mount its file systems again.
 	if file=$(released_record "$key"); then
 		keys=$(tail -n +2 "$file")
 		rm -f "$file"
+		reattach_wants "$keys"
 		for dev in $(lsblk -lnpo NAME "/dev/${file##*/}" 2>/dev/null); do
 			[ "$(prop "$dev" ID_FS_USAGE)" = filesystem ] && systemctl restart "$UNIT@${dev##*/}.service"
 		done
@@ -1157,8 +1236,10 @@ do_reattach() {
 		log "${name:-$key}: mounted again"
 		return 0
 	fi
-	# Plugged in, but its mount failed or it was unmounted by hand: try again.
+	# Plugged in, but automatic mounting is off, its mount failed or it was
+	# unmounted by hand.
 	if ! connected_kname "$key" >/dev/null && kname=$(waiting_kname "$key"); then
+		reattach_wants "$key"
 		systemctl reset-failed "$UNIT@$kname.service" 2>/dev/null
 		systemctl restart "$UNIT@$kname.service" 2>/dev/null
 		if ! connected_kname "$key" >/dev/null; then
@@ -1179,6 +1260,7 @@ do_reattach() {
 	# found here is another one.
 	others=$(find "$path" -maxdepth 8 -path '*/block/sd*' -prune -print 2>/dev/null)
 	if [ -z "$others" ]; then
+		reattach_wants "$keys"
 		echo 0 >"$path/authorized" && sleep 1 && echo 1 >"$path/authorized" || {
 			log "${name:-$key}: the USB device did not reconnect"
 			return 1
@@ -1195,6 +1277,7 @@ do_reattach() {
 		log "${name:-$key}: other disks are on the same USB device and its SCSI host is unknown; plug it in again"
 		return 1
 	fi
+	reattach_wants "$keys"
 	echo '- - -' >"/sys/class/scsi_host/$host/scan" 2>/dev/null
 	if ! wait_mounted 90 "$keys"; then
 		log "${name:-$key}: $host rescanned (other disks on the same USB device stay), but it is not mounted after 90 seconds; plug it in again"
@@ -1230,6 +1313,7 @@ do_rename() {
 		log "$old: in use, not renamed"
 		return 1
 	fi
+	[ -n "$kname" ] && want_mount "$key"
 	if ! locked registry registry_rename "$key" "$name"; then
 		[ -n "$kname" ] && systemctl restart "$UNIT@$kname.service"
 		return 1
@@ -1262,6 +1346,39 @@ do_keep() {
 	log "$name: keep the folder while the device is away: $2"
 }
 
+# Off: a mounted device stays mounted until it is unmounted, ejected or
+# pulled out. On: a device plugged in and not mounted only because of the
+# setting is mounted now (the next scan would do it anyway).
+do_automount() {
+	local key=$1 value name kname
+	case ${2:-} in
+		on) value=true ;;
+		off) value=false ;;
+		*) log "automount: on or off"; return 1 ;;
+	esac
+	name=$(registry_field "$key" name)
+	[ -n "$name" ] || { log "$key: unknown device"; return 1; }
+	if automount_on "$key"; then
+		[ "$value" = true ] && return 0
+	else
+		[ "$value" = false ] && return 0
+	fi
+	if [ "$value" = false ]; then
+		if kname=$(connected_kname "$key"); then
+			want_mount "$key" "$(disk_of "$kname")"
+		else
+			wanted_drop "$key"
+		fi
+	fi
+	locked registry registry_set "$key" automount "$value" || return 1
+	log "$name: automatic mounting: $2"
+	if [ "$value" = true ] && ! connected_kname "$key" >/dev/null &&
+		kname=$(waiting_kname "$key") && ! disk_released "$(disk_of "$kname")"; then
+		systemctl restart "$UNIT@$kname.service" 2>/dev/null
+	fi
+	return 0
+}
+
 do_forget() {
 	local key=$1 name
 	name=$(registry_field "$key" name)
@@ -1279,7 +1396,7 @@ do_list() {
 	local file kname dir dev size used avail ro reattachable key
 	registry_init
 	# Not mounted, but "Mount" can bring it back: ejected, unmounted, or
-	# plugged in and its mount failed.
+	# plugged in with automatic mounting off or after a failed mount.
 	reattachable=$({
 		for file in $(ejected_record); do tail -n +4 "$file"; done
 		for file in $(released_record); do tail -n +2 "$file"; done
@@ -1317,10 +1434,11 @@ do_list() {
 		| ($connected | map(.key)) as $keys
 		| ($reg[0] | map({key: .key, name: .name, fstype: .fstype, label: .label, model: .model,
 		                  size: .size, lastseen: .lastseen, keep: (.keep // false),
-		                  smb: (if .smb == false then false else true end)})) as $pinned
+		                  smb: (.smb != false), automount: (.automount != false)})) as $pinned
 		| ($connected | map(. as $c | ([$pinned[] | select(.key == $c.key and .key != "")] | first) as $p
 		                    | $c + {lastseen: ($p.lastseen // ""), keep: ($p.keep // false), pinned: ($p != null),
 		                           smb: (if $p == null then true else $p.smb end),
+		                           automount: (if $p == null then true else $p.automount end),
 		                           reattachable: false}))
 		  + ($pinned | map(select(.key as $k | $keys | index($k) | not))
 		             | map(. + {connected: false, pinned: true, reattachable: (.key as $k | $reattachable | index($k) != null),
@@ -1421,6 +1539,12 @@ media_check() {
 	# holds the old partition: tried for 20 seconds. A card without a
 	# partition table still mounted is the same card: nothing to read.
 	[ -f "$STATE/$disk" ] && return 0
+	# Units that mounted nothing (automatic mounting off, a skipped partition)
+	# are active too: stopped, so that the new card starts them.
+	for part in "/sys/block/$disk/$disk"*; do
+		part=${part##*/}
+		[ -e "/sys/class/block/$part" ] && [ ! -f "$STATE/$part" ] && systemctl stop "$UNIT@$part.service"
+	done
 	for i in $(seq 10); do
 		err=$(blockdev --rereadpt "/dev/$disk" 2>&1) && break
 		sleep 2
@@ -1428,7 +1552,7 @@ media_check() {
 	[ -z "$err" ] || log "$disk: the partition table could not be read again: $err"
 	udevadm settle --timeout=10
 	if [ "$(prop "/dev/$disk" ID_FS_USAGE)" = filesystem ]; then
-		systemctl start "$UNIT@$disk.service"
+		systemctl restart "$UNIT@$disk.service"
 	fi
 	return 0
 }
@@ -1551,6 +1675,7 @@ case "${1:-}" in
 	rename) operation do_rename "${2:?}" "${3:?}" ;;
 	keep) do_keep "${2:?}" "${3:-}" ;;
 	smb) operation do_smb "${2:?}" "${3:-}" ;;
+	automount) operation do_automount "${2:?}" "${3:-}" ;;
 	forget) do_forget "${2:?}" ;;
 	list) do_list ;;
 	scan) operation do_scan ;;
@@ -1562,7 +1687,7 @@ case "${1:-}" in
 	media-event) do_media_event "${2:?}" ;;
 	restart) do_restart "${2:?}" "${3:?}" "${4:-}" ;;
 	*)
-		echo "usage: omv-usbshare mount|umount|cleanup|eject|free <kname> | reattach|forget <key> | rename <key> <name> | keep|smb <key> on|off | list | scan | remount | release | containers <dir> gone|back [<maj:min>] | nfssync | media|media-event <disk> | restart docker|podman <id> [<unit>]" >&2
+		echo "usage: omv-usbshare mount|umount|cleanup|eject|free <kname> | reattach|forget <key> | rename <key> <name> | keep|smb|automount <key> on|off | list | scan | remount | release | containers <dir> gone|back [<maj:min>] | nfssync | media|media-event <disk> | restart docker|podman <id> [<unit>]" >&2
 		exit 2
 		;;
 esac

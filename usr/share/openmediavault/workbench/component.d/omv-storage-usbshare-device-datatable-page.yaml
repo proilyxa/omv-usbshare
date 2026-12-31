@@ -37,6 +37,13 @@ data:
         minWidth: 110
         sortable: true
         cellTemplateName: checkIcon
+      - name: _("Automatic")
+        prop: automount
+        hidden: true
+        flexGrow: 1
+        minWidth: 110
+        sortable: true
+        cellTemplateName: checkIcon
       - name: _("Keep folder")
         prop: keep
         flexGrow: 1
@@ -134,7 +141,7 @@ data:
                 prop: connected
         confirmationDialogConfig:
           template: confirmation
-          message: "<strong>{{ _selected[0].title }}</strong><br><br>{{ 'Unmount this device and keep it connected? Its file systems are unmounted and the plugin leaves the device alone while it stays plugged in, so it can be added in File Systems, wiped, formatted or checked. It is mounted again when it is plugged in again or with Mount.' | translate }}"
+          message: "<strong>{{ _selected[0].title }}</strong><br><br>{{ 'Unmount this device and keep it connected? Its file systems are unmounted and the plugin leaves the device alone while it stays plugged in, so it can be added in File Systems, wiped, formatted or checked. It is mounted again with Mount or, unless automatic mounting is off, when it is plugged in again.' | translate }}"
         execute:
           type: request
           request:
@@ -195,6 +202,11 @@ data:
                 validators:
                   required: true
                   maxLength: 64
+              - type: checkbox
+                name: automount
+                label: _("Mount automatically")
+                hint: _("When it is plugged in and when the server starts. When off, only the Mount button mounts it.")
+                value: "{{ _selected[0].automount }}"
               - type: checkbox
                 name: keep
                 label: _("Keep folder when unplugged")

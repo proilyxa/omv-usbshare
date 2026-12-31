@@ -18,6 +18,9 @@ msgstr "Путь"
 msgid "Mounted"
 msgstr "Смонтировано"
 
+msgid "Automatic"
+msgstr "Автоматически"
+
 msgid "Keep folder"
 msgstr "Папка сохраняется"
 
@@ -63,8 +66,8 @@ msgstr "Извлечение устройства ..."
 msgid "Unmount, keep it connected"
 msgstr "Размонтировать, оставив подключённым"
 
-msgid "Unmount this device and keep it connected? Its file systems are unmounted and the plugin leaves the device alone while it stays plugged in, so it can be added in File Systems, wiped, formatted or checked. It is mounted again when it is plugged in again or with Mount."
-msgstr "Размонтировать это устройство и оставить его подключённым? Его файловые системы будут размонтированы, и плагин не будет трогать устройство, пока оно подключено: его можно добавить в «Файловые системы», стереть, отформатировать или проверить. Оно снова будет смонтировано после переподключения или по кнопке «Монтировать»."
+msgid "Unmount this device and keep it connected? Its file systems are unmounted and the plugin leaves the device alone while it stays plugged in, so it can be added in File Systems, wiped, formatted or checked. It is mounted again with Mount or, unless automatic mounting is off, when it is plugged in again."
+msgstr "Размонтировать это устройство и оставить его подключённым? Его файловые системы будут размонтированы, и плагин не будет трогать устройство, пока оно подключено: его можно добавить в «Файловые системы», стереть, отформатировать или проверить. Оно снова будет смонтировано по кнопке «Монтировать» или, если автоматическое монтирование не выключено, после переподключения."
 
 msgid "Unmounting the device ..."
 msgstr "Размонтирование устройства ..."
@@ -86,6 +89,12 @@ msgstr "Имя папки"
 
 msgid "The device always gets this folder in /srv/usbshare."
 msgstr "Устройство всегда получает эту папку в /srv/usbshare."
+
+msgid "Mount automatically"
+msgstr "Монтировать автоматически"
+
+msgid "When it is plugged in and when the server starts. When off, only the Mount button mounts it."
+msgstr "При подключении и при запуске сервера. Если выключено, устройство монтируется только по кнопке «Монтировать»."
 
 msgid "Keep folder when unplugged"
 msgstr "Сохранять папку при отключении"

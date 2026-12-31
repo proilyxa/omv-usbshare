@@ -1,3 +1,11 @@
+openmediavault-usbshare (8.2.0-1) stable; urgency=low
+
+  * New option "Mount automatically" in Edit, on for every device. Turned
+    off, the device is not mounted when it is plugged in or the server
+    starts, only with Mount.
+
+ -- proilyxa <proilyxa@users.noreply.github.com>  Thu, 31 Dec 2026 17:29:25 +0300
+
 openmediavault-usbshare (8.1.6-1) stable; urgency=low
 
   * The confirmations of Eject, Unmount and Forget, the error messages and
